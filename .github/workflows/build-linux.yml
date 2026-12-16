@@ -114,6 +114,7 @@ jobs:
 
           PACKAGE_NAME="$(dpkg-deb --field "$DEB" Package)"
 
+          DEB="$(realpath "$DEB")"
           sudo apt-get install -y "$DEB"
 
           DESKTOP_FILE="$(dpkg-query --listfiles "$PACKAGE_NAME" \
