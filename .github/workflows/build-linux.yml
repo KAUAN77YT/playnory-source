@@ -1,3 +1,4 @@
+
 name: Build Playnory Linux
 
 on:
@@ -8,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    name: Build AppImage and DEB
+    name: Build and test Playnory Linux
     runs-on: ubuntu-22.04
     timeout-minutes: 60
 
@@ -58,6 +59,122 @@ jobs:
 
       - name: Build Playnory
         run: npx tauri build --bundles appimage,deb
+
+      - name: Install Linux GUI test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth dbus-daemon
+
+      - name: Test AppImage startup
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APPIMAGE="$(find src-tauri/target/release/bundle/appimage \
+            -maxdepth 1 -type f -name '*.AppImage' -print -quit)"
+
+          if [ -z "$APPIMAGE" ]; then
+            echo "::error::AppImage não encontrado."
+            exit 1
+          fi
+
+          chmod +x "$APPIMAGE"
+
+          set +e
+          xvfb-run -a dbus-run-session -- env \
+            LIBGL_ALWAYS_SOFTWARE=1 \
+            WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+            timeout --signal=TERM --kill-after=5s 20s \
+            "$APPIMAGE" --appimage-extract-and-run \
+            > "$RUNNER_TEMP/appimage-test.log" 2>&1
+          STATUS=$?
+          set -e
+
+          cat "$RUNNER_TEMP/appimage-test.log"
+
+          if [ "$STATUS" -eq 124 ]; then
+            echo "AppImage: inicialização OK. Processo permaneceu ativo por 20 segundos."
+          else
+            echo "::error::Falha no teste do AppImage. Código: $STATUS"
+            exit 1
+          fi
+
+      - name: Install and test DEB startup
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DEB="$(find src-tauri/target/release/bundle/deb \
+            -maxdepth 1 -type f -name '*.deb' -print -quit)"
+
+          if [ -z "$DEB" ]; then
+            echo "::error::Pacote DEB não encontrado."
+            exit 1
+          fi
+
+          PACKAGE_NAME="$(dpkg-deb --field "$DEB" Package)"
+
+          sudo apt-get install -y "$DEB"
+
+          DESKTOP_FILE="$(dpkg-query --listfiles "$PACKAGE_NAME" \
+            | grep -E '^/usr/share/applications/.*\.desktop$' \
+            | head -n 1 || true)"
+
+          if [ -n "$DESKTOP_FILE" ]; then
+            EXECUTABLE="$(python3 - "$DESKTOP_FILE" <<'PY'
+          import shlex
+          import shutil
+          import sys
+
+          desktop_file = sys.argv[1]
+
+          with open(desktop_file, encoding="utf-8") as file:
+              lines = file.readlines()
+
+          exec_line = next(
+              (line.strip()[5:] for line in lines if line.startswith("Exec=")),
+              ""
+          )
+
+          parts = shlex.split(exec_line)
+
+          if not parts:
+              sys.exit("Não foi possível encontrar o executável no arquivo .desktop.")
+
+          executable = parts[0]
+          print(shutil.which(executable) or executable)
+          PY
+          )"
+          else
+            EXECUTABLE="$(dpkg-query --listfiles "$PACKAGE_NAME" \
+              | awk '/^\/usr\/bin\/[^/]+$/ {print; exit}')"
+          fi
+
+          if [ -z "$EXECUTABLE" ] || [ ! -x "$EXECUTABLE" ]; then
+            echo "::error::Executável do Playnory não encontrado após instalar o DEB."
+            exit 1
+          fi
+
+          echo "Executável encontrado: $EXECUTABLE"
+
+          set +e
+          xvfb-run -a dbus-run-session -- env \
+            LIBGL_ALWAYS_SOFTWARE=1 \
+            WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+            timeout --signal=TERM --kill-after=5s 20s \
+            "$EXECUTABLE" \
+            > "$RUNNER_TEMP/deb-test.log" 2>&1
+          STATUS=$?
+          set -e
+
+          cat "$RUNNER_TEMP/deb-test.log"
+
+          if [ "$STATUS" -eq 124 ]; then
+            echo "DEB: inicialização OK. Processo permaneceu ativo por 20 segundos."
+          else
+            echo "::error::Falha no teste do DEB. Código: $STATUS"
+            exit 1
+          fi
 
       - name: Upload Linux installers
         uses: actions/upload-artifact@v4
