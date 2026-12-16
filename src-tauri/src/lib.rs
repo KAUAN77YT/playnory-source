@@ -53,24 +53,25 @@ async fn get_process_icon(
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-     let icon_cache_dir = app.path().app_cache_dir()?;
-let icons = AppIcons::new(IconConfig::new(Some(icon_cache_dir)));
+            let icon_cache_dir = app.path().app_cache_dir()?;
+            let icons = AppIcons::new(IconConfig::new(Some(icon_cache_dir)));
 
-app.manage(Arc::new(icons));
-       
-if cfg!(debug_assertions) {
+            app.manage(Arc::new(icons));
+
+            if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
                         .level(log::LevelFilter::Info)
                         .build(),
                 )?;
             }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-    list_running_processes,
-    get_process_icon
-])
+            list_running_processes,
+            get_process_icon
+        ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
 }
