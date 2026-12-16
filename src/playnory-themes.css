@@ -1,0 +1,795 @@
+/* Playnory Themes — camada de aparência sem substituir o style.css existente */
+:root[data-playnory-mode] {
+  --purple: var(--playnory-accent, #8057f5);
+  --blue: var(--playnory-accent-2, #3987ff);
+}
+
+:root[data-playnory-mode="dark"] {
+  --pn-bg: #0b0d16;
+  --pn-surface: #131725;
+  --pn-surface-2: #1a2031;
+  --pn-surface-3: #252c42;
+  --pn-border: #2d354d;
+  --pn-text: #f3f5ff;
+  --pn-muted: #969fba;
+  --pn-input: #0d1220;
+  --pn-shadow: #0008;
+}
+
+:root[data-playnory-mode="light"] {
+  --pn-bg: #f2f5fb;
+  --pn-surface: #ffffff;
+  --pn-surface-2: #edf1f8;
+  --pn-surface-3: #e2e8f2;
+  --pn-border: #d5ddeb;
+  --pn-text: #1b2435;
+  --pn-muted: #65728b;
+  --pn-input: #f7f9fc;
+  --pn-shadow: #2434511c;
+}
+
+:root[data-playnory-mode][data-playnory-preset="black"][data-playnory-mode="dark"] {
+  --pn-bg: #07080c;
+  --pn-surface: #101116;
+  --pn-surface-2: #181a21;
+  --pn-surface-3: #242731;
+  --pn-border: #30333d;
+}
+
+:root[data-playnory-mode] {
+  color: var(--pn-text);
+  background: var(--pn-bg);
+  --bg: var(--pn-bg);
+  --panel: var(--pn-surface);
+  --panel2: var(--pn-surface-2);
+  --panel3: var(--pn-surface-3);
+  --line: var(--pn-border);
+  --muted: var(--pn-muted);
+}
+
+:root[data-playnory-mode] body {
+  background: var(--pn-bg);
+  color: var(--pn-text);
+}
+
+:root[data-playnory-mode] .app {
+  color: var(--pn-text);
+  background:
+    radial-gradient(ellipse at 50% -45%, color-mix(in srgb, var(--playnory-accent) 17%, transparent), transparent 58%),
+    var(--pn-bg) !important;
+}
+
+:root[data-playnory-mode] .topbar,
+:root[data-playnory-mode] .server-dock,
+:root[data-playnory-mode] .sidebar,
+:root[data-playnory-mode] .chat-header,
+:root[data-playnory-mode] .call-stage-main,
+:root[data-playnory-mode] .profile-modal,
+:root[data-playnory-mode] .community-settings-window,
+:root[data-playnory-mode] .community-settings-sidebar,
+:root[data-playnory-mode] .community-settings-main,
+:root[data-playnory-mode] .assistant-panel,
+:root[data-playnory-mode] .modal {
+  background-color: var(--pn-surface) !important;
+  border-color: var(--pn-border) !important;
+  color: var(--pn-text);
+}
+
+:root[data-playnory-mode] .search,
+:root[data-playnory-mode] .profile-trigger,
+:root[data-playnory-mode] .composer,
+:root[data-playnory-mode] .assistant-composer,
+:root[data-playnory-mode] .assistant-message-bubble,
+:root[data-playnory-mode] .message-attachment,
+:root[data-playnory-mode] .emoji-picker-popover,
+:root[data-playnory-mode] .community-settings-section,
+:root[data-playnory-mode] .community-settings-card {
+  background-color: var(--pn-surface-2) !important;
+  border-color: var(--pn-border) !important;
+  color: var(--pn-text);
+}
+
+:root[data-playnory-mode] .channel:hover,
+:root[data-playnory-mode] .channel.selected,
+:root[data-playnory-mode] .icon-button:hover,
+:root[data-playnory-mode] .server-icon,
+:root[data-playnory-mode] .composer-tool-button,
+:root[data-playnory-mode] .assistant-quick-prompts button,
+:root[data-playnory-mode] .call-dock-btn {
+  background-color: var(--pn-surface-3);
+  border-color: var(--pn-border);
+  color: var(--pn-text);
+}
+
+:root[data-playnory-mode] .brand-mark,
+:root[data-playnory-mode] .primary,
+:root[data-playnory-mode] .send-button,
+:root[data-playnory-mode] .server-icon.active,
+:root[data-playnory-mode] .assistant-fab,
+:root[data-playnory-mode] .assistant-composer button,
+:root[data-playnory-mode] .community-settings-primary {
+  background: linear-gradient(120deg, var(--playnory-accent), var(--playnory-accent-2)) !important;
+  border-color: transparent;
+  color: #fff !important;
+}
+
+:root[data-playnory-mode] .channel.selected svg,
+:root[data-playnory-mode] .channel-name svg,
+:root[data-playnory-mode] .eyebrow,
+:root[data-playnory-mode] .soon,
+:root[data-playnory-mode] .link-btn,
+:root[data-playnory-mode] .assistant-intro-note svg,
+:root[data-playnory-mode] .assistant-quick-prompts button svg,
+:root[data-playnory-mode] .community-settings-nav button.active {
+  color: var(--playnory-accent) !important;
+}
+
+:root[data-playnory-mode] .server-icon.active,
+:root[data-playnory-mode] .send-button,
+:root[data-playnory-mode] .primary,
+:root[data-playnory-mode] .assistant-fab {
+  box-shadow: 0 7px 22px color-mix(in srgb, var(--playnory-accent) 28%, transparent);
+}
+
+:root[data-playnory-mode] input:focus,
+:root[data-playnory-mode] textarea:focus,
+:root[data-playnory-mode] select:focus {
+  border-color: var(--playnory-accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--playnory-accent) 17%, transparent);
+}
+
+:root[data-playnory-mode="light"] .app,
+:root[data-playnory-mode="light"] .chat-area,
+:root[data-playnory-mode="light"] .messages,
+:root[data-playnory-mode="light"] .profile-modal,
+:root[data-playnory-mode="light"] .community-settings-main {
+  color: var(--pn-text);
+}
+
+:root[data-playnory-mode="light"] .topbar,
+:root[data-playnory-mode="light"] .sidebar,
+:root[data-playnory-mode="light"] .server-dock,
+:root[data-playnory-mode="light"] .chat-header,
+:root[data-playnory-mode="light"] .profile-modal,
+:root[data-playnory-mode="light"] .community-settings-window,
+:root[data-playnory-mode="light"] .community-settings-sidebar,
+:root[data-playnory-mode="light"] .community-settings-main,
+:root[data-playnory-mode="light"] .assistant-panel,
+:root[data-playnory-mode="light"] .modal {
+  color: var(--pn-text) !important;
+  box-shadow: 0 20px 60px var(--pn-shadow);
+}
+
+:root[data-playnory-mode="light"] .search,
+:root[data-playnory-mode="light"] .profile-trigger,
+:root[data-playnory-mode="light"] .composer,
+:root[data-playnory-mode="light"] .assistant-composer,
+:root[data-playnory-mode="light"] .assistant-message-bubble,
+:root[data-playnory-mode="light"] .message-attachment,
+:root[data-playnory-mode="light"] .emoji-picker-popover,
+:root[data-playnory-mode="light"] .community-settings-section,
+:root[data-playnory-mode="light"] .community-settings-card,
+:root[data-playnory-mode="light"] .channel:hover,
+:root[data-playnory-mode="light"] .channel.selected,
+:root[data-playnory-mode="light"] .server-icon,
+:root[data-playnory-mode="light"] .composer-tool-button,
+:root[data-playnory-mode="light"] .assistant-quick-prompts button,
+:root[data-playnory-mode="light"] .call-dock-btn {
+  background-color: var(--pn-surface-2) !important;
+  color: var(--pn-text) !important;
+  border-color: var(--pn-border) !important;
+}
+
+:root[data-playnory-mode="light"] .channel,
+:root[data-playnory-mode="light"] .header-actions,
+:root[data-playnory-mode="light"] .side-bottom,
+:root[data-playnory-mode="light"] .profile-modal-header p,
+:root[data-playnory-mode="light"] .profile-feedback,
+:root[data-playnory-mode="light"] .assistant-heading-copy span,
+:root[data-playnory-mode="light"] .assistant-message-bubble,
+:root[data-playnory-mode="light"] .assistant-intro-note,
+:root[data-playnory-mode="light"] .assistant-footnote,
+:root[data-playnory-mode="light"] .community-settings-description {
+  color: var(--pn-muted) !important;
+}
+
+:root[data-playnory-mode="light"] .empty h2,
+:root[data-playnory-mode="light"] .msg-body p,
+:root[data-playnory-mode="light"] .msg-meta b,
+:root[data-playnory-mode="light"] .profile-modal-header h2,
+:root[data-playnory-mode="light"] .profile-avatar-details b,
+:root[data-playnory-mode="light"] .assistant-heading-copy strong,
+:root[data-playnory-mode="light"] .community-settings-header h2 {
+  color: var(--pn-text) !important;
+}
+
+:root[data-playnory-mode="light"] .composer input,
+:root[data-playnory-mode="light"] .assistant-composer input,
+:root[data-playnory-mode="light"] .search input,
+:root[data-playnory-mode="light"] .profile-form-grid input,
+:root[data-playnory-mode="light"] .profile-form-grid textarea,
+:root[data-playnory-mode="light"] .community-settings-field input,
+:root[data-playnory-mode="light"] .community-settings-field textarea,
+:root[data-playnory-mode="light"] .community-settings-field select {
+  color: var(--pn-text) !important;
+  background: var(--pn-input) !important;
+  border-color: var(--pn-border) !important;
+}
+
+:root[data-playnory-mode="light"] .assistant-panel-header,
+:root[data-playnory-mode="light"] .assistant-message-row.from-user .assistant-message-bubble {
+  background: color-mix(in srgb, var(--playnory-accent) 12%, white) !important;
+  color: var(--pn-text) !important;
+  border-color: color-mix(in srgb, var(--playnory-accent) 30%, var(--pn-border)) !important;
+}
+
+:root[data-playnory-mode="light"] .call-grid-stage {
+  background: var(--pn-bg) !important;
+}
+
+:root[data-playnory-mode="light"] .call-tile,
+:root[data-playnory-mode="light"] .call-dock-bar,
+:root[data-playnory-mode="light"] .call-top-pill {
+  background: var(--pn-surface-2) !important;
+  color: var(--pn-text) !important;
+  border-color: var(--pn-border) !important;
+}
+
+/* Seletor de Aparência dentro das Configurações do perfil */
+.profile-settings-tabs {
+  display: flex;
+  gap: 7px;
+  margin: 20px 0 17px;
+  padding: 5px;
+  border: 1px solid var(--pn-border, #2d354d);
+  border-radius: 12px;
+  background: var(--pn-surface-2, #1a2031);
+}
+.profile-settings-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  flex: 1;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--pn-muted, #969fba);
+  font-size: 12px;
+  font-weight: 700;
+}
+.profile-settings-tabs button.active {
+  color: var(--pn-text, #f3f5ff);
+  background: color-mix(in srgb, var(--playnory-accent, #8057f5) 16%, var(--pn-surface, #131725));
+  border-color: color-mix(in srgb, var(--playnory-accent, #8057f5) 38%, transparent);
+}
+.appearance-settings-panel { display: grid; gap: 20px; padding: 2px 0 5px; }
+.appearance-section-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; }
+.appearance-section-heading h3 { margin:0; color:var(--pn-text, #f3f5ff); font-size:16px; }
+.appearance-section-heading p { margin:6px 0 0; color:var(--pn-muted, #969fba); font-size:11px; line-height:1.5; }
+.appearance-reset { flex:none; border:1px solid var(--pn-border, #2d354d); border-radius:8px; padding:8px 10px; background:var(--pn-surface-2, #1a2031); color:var(--pn-muted, #969fba); font-size:10px; font-weight:700; }
+.appearance-reset:hover { border-color:var(--playnory-accent, #8057f5); color:var(--pn-text, #fff); }
+.appearance-control-section { display:grid; gap:11px; }
+.appearance-control-title { display:grid; gap:4px; }
+.appearance-control-title b,.appearance-custom-copy b { color:var(--pn-text, #f3f5ff); font-size:12px; }
+.appearance-control-title span,.appearance-custom-copy span { color:var(--pn-muted, #969fba); font-size:10px; line-height:1.45; }
+.appearance-mode-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+.appearance-mode-options button { display:flex; align-items:center; justify-content:center; gap:9px; min-height:42px; border:1px solid var(--pn-border, #2d354d); border-radius:10px; background:var(--pn-surface-2, #1a2031); color:var(--pn-muted, #969fba); font-size:11px; font-weight:700; }
+.appearance-mode-options button.selected { border-color:var(--playnory-accent, #8057f5); color:var(--pn-text, #fff); background:color-mix(in srgb, var(--playnory-accent, #8057f5) 14%, var(--pn-surface-2, #1a2031)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--playnory-accent, #8057f5) 18%, transparent); }
+.appearance-theme-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.appearance-theme-card { position:relative; display:grid; justify-items:start; gap:8px; min-width:0; min-height:76px; padding:10px 9px; border:1px solid var(--pn-border, #2d354d); border-radius:10px; background:var(--pn-surface-2, #1a2031); color:var(--pn-text, #f3f5ff); text-align:left; }
+.appearance-theme-card:hover { border-color:color-mix(in srgb, var(--playnory-accent, #8057f5) 55%, var(--pn-border, #2d354d)); transform:translateY(-1px); }
+.appearance-theme-card.selected { border-color:var(--playnory-accent, #8057f5); background:color-mix(in srgb, var(--playnory-accent, #8057f5) 11%, var(--pn-surface-2, #1a2031)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--playnory-accent, #8057f5) 22%, transparent); }
+.appearance-theme-swatches { display:flex; align-items:center; }
+.appearance-theme-swatches i { display:block; width:18px; height:18px; border:2px solid var(--pn-surface-2, #1a2031); border-radius:50%; }
+.appearance-theme-swatches i+i { margin-left:-5px; }
+.appearance-theme-name { overflow:hidden; max-width:100%; color:var(--pn-text, #f3f5ff); font-size:9px; font-weight:700; text-overflow:ellipsis; white-space:nowrap; }
+.appearance-theme-check { position:absolute; top:8px; right:8px; display:grid; place-items:center; width:16px; height:16px; border-radius:50%; background:var(--playnory-accent, #8057f5); color:#fff; font-size:10px; font-weight:900; }
+.appearance-custom-section { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:13px; border:1px solid var(--pn-border, #2d354d); border-radius:11px; background:var(--pn-surface-2, #1a2031); }
+.appearance-custom-copy { display:grid; gap:5px; }
+.appearance-color-picker { display:flex; align-items:center; gap:8px; flex:none; margin:0; color:var(--pn-muted, #969fba); font-size:10px; }
+.appearance-color-picker input { width:34px; height:34px; padding:3px; border:1px solid var(--pn-border, #2d354d); border-radius:9px; background:var(--pn-surface, #131725); cursor:pointer; }
+.appearance-color-picker span { min-width:66px; font-family:ui-monospace,monospace; text-align:right; text-transform:uppercase; }
+.appearance-preview-note { display:flex; align-items:center; gap:8px; padding:10px 11px; border-radius:9px; background:color-mix(in srgb, var(--playnory-accent, #8057f5) 10%, var(--pn-surface-2, #1a2031)); color:var(--pn-muted, #969fba); font-size:10px; line-height:1.4; }
+.appearance-preview-dot { width:7px; height:7px; flex:none; border-radius:50%; background:var(--playnory-accent, #8057f5); box-shadow:0 0 0 4px color-mix(in srgb, var(--playnory-accent, #8057f5) 16%, transparent); }
+.appearance-footer { margin-top:18px; }
+
+@media(max-width:600px) {
+  .profile-modal { padding:18px; }
+  .appearance-section-heading { flex-direction:column; }
+  .appearance-theme-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .appearance-theme-card { min-height:68px; }
+  .appearance-custom-section { align-items:flex-start; }
+}
+
+
+:root[data-playnory-mode="light"] .auth-shell,
+:root[data-playnory-mode="light"] .setup-shell {
+  background: var(--pn-bg) !important;
+}
+:root[data-playnory-mode="light"] .auth-card,
+:root[data-playnory-mode="light"] .setup-card {
+  background: var(--pn-surface) !important;
+  border-color: var(--pn-border) !important;
+  color: var(--pn-text) !important;
+  box-shadow: 0 20px 70px var(--pn-shadow) !important;
+}
+:root[data-playnory-mode="light"] .auth-card h1,
+:root[data-playnory-mode="light"] .setup-card h1,
+:root[data-playnory-mode="light"] .auth-card label,
+:root[data-playnory-mode="light"] .setup-card li {
+  color: var(--pn-text) !important;
+}
+:root[data-playnory-mode="light"] .auth-form input,
+:root[data-playnory-mode="light"] .modal input {
+  background: var(--pn-input) !important;
+  border-color: var(--pn-border) !important;
+  color: var(--pn-text) !important;
+}
+:root[data-playnory-mode] .profile-banner-preview {
+  border-color: color-mix(in srgb, var(--playnory-accent) 45%, var(--pn-border)) !important;
+}
+:root[data-playnory-mode] .empty-icon {
+  background: color-mix(in srgb, var(--playnory-accent) 18%, var(--pn-surface-2)) !important;
+  color: var(--playnory-accent) !important;
+}
+:root[data-playnory-mode="light"] .notice-toast {
+  background: var(--pn-surface) !important;
+  border-color: var(--pn-border) !important;
+  color: var(--pn-text) !important;
+  box-shadow: 0 12px 35px var(--pn-shadow);
+}
+\n\n/* =========================================================
+   PLAYNORY THEMES — PALETAS OFICIAIS
+   As paletas usam os tokens --theme-*; o bloco de compatibilidade
+   abaixo conecta esses tokens ao CSS legado do aplicativo.
+========================================================= */
+
+:root {
+  --theme-bg-app: #10111B;
+  --theme-bg-surface: #151726;
+  --theme-bg-elevated: #1C1F33;
+  --theme-bg-hover: #22263E;
+  --theme-bg-active: #2A2446;
+  --theme-border: #2B2F4A;
+  --theme-border-active: #9882FF;
+  --theme-border-modal: #393E61;
+  --theme-text-primary: #F4F3FF;
+  --theme-text-secondary: #9FA4C4;
+  --theme-icon-muted: #888EB2;
+  --theme-icon-active: #C4B6FF;
+  --theme-accent-primary: #7C5CFF;
+  --theme-accent-primary-hover: #6A4AF2;
+  --theme-accent-primary-text: #FFFFFF;
+  --theme-surface-gradient: radial-gradient(circle at 50% 0%, #231D42 0%, #10111B 62%);
+  --theme-shadow-button: 0 6px 18px rgba(124, 92, 255, 0.24);
+  --theme-shadow-overlay: 0 14px 32px rgba(7, 8, 15, 0.56);
+  --theme-backdrop-scrim: rgba(7, 8, 15, 0.74);
+}
+
+/* Roxo Playnory */
+:root[data-theme="playnory-purple"] {
+  --theme-bg-app: #10111B;
+  --theme-bg-surface: #151726;
+  --theme-bg-elevated: #1C1F33;
+  --theme-bg-hover: #22263E;
+  --theme-bg-active: #2A2446;
+  --theme-border: #2B2F4A;
+  --theme-border-active: #9882FF;
+  --theme-border-modal: #393E61;
+  --theme-text-primary: #F4F3FF;
+  --theme-text-secondary: #9FA4C4;
+  --theme-icon-muted: #888EB2;
+  --theme-icon-active: #C4B6FF;
+  --theme-accent-primary: #7C5CFF;
+  --theme-accent-primary-hover: #6A4AF2;
+  --theme-accent-primary-text: #FFFFFF;
+  --theme-surface-gradient: radial-gradient(circle at 50% 0%, #231D42 0%, #10111B 62%);
+  --theme-shadow-button: 0 6px 18px rgba(124, 92, 255, 0.24);
+  --theme-shadow-overlay: 0 14px 32px rgba(7, 8, 15, 0.56);
+  --theme-backdrop-scrim: rgba(7, 8, 15, 0.74);
+}
+
+/* Azul */
+:root[data-theme="blue"] {
+  --theme-bg-app: #0C121D;
+  --theme-bg-surface: #111927;
+  --theme-bg-elevated: #172234;
+  --theme-bg-hover: #1A273B;
+  --theme-bg-active: #1B2E4B;
+  --theme-border: #23324A;
+  --theme-border-active: #3B82F6;
+  --theme-border-modal: #2E4261;
+  --theme-text-primary: #EDF3FF;
+  --theme-text-secondary: #93A6C4;
+  --theme-icon-muted: #7D92B2;
+  --theme-icon-active: #60A5FA;
+  --theme-accent-primary: #2563EB;
+  --theme-accent-primary-hover: #1D4ED8;
+  --theme-accent-primary-text: #FFFFFF;
+  --theme-surface-gradient: linear-gradient(180deg, #131E30 0%, #0C121D 48%);
+  --theme-shadow-button: 0 6px 16px rgba(37, 99, 235, 0.22);
+  --theme-shadow-overlay: 0 12px 28px rgba(4, 10, 20, 0.52);
+  --theme-backdrop-scrim: rgba(4, 10, 20, 0.72);
+}
+
+/* Verde */
+:root[data-theme="green"] {
+  --theme-bg-app: #0C1411;
+  --theme-bg-surface: #101B17;
+  --theme-bg-elevated: #16241F;
+  --theme-bg-hover: #192B24;
+  --theme-bg-active: #182E25;
+  --theme-border: #21382F;
+  --theme-border-active: #34B37A;
+  --theme-border-modal: #2C493E;
+  --theme-text-primary: #ECF7F1;
+  --theme-text-secondary: #92B0A3;
+  --theme-icon-muted: #7B9C8E;
+  --theme-icon-active: #52C993;
+  --theme-accent-primary: #1F8A5B;
+  --theme-accent-primary-hover: #18724B;
+  --theme-accent-primary-text: #F4FBF7;
+  --theme-surface-gradient: none;
+  --theme-shadow-button: 0 5px 14px rgba(31, 138, 91, 0.20);
+  --theme-shadow-overlay: 0 10px 24px rgba(5, 12, 9, 0.48);
+  --theme-backdrop-scrim: rgba(5, 12, 9, 0.72);
+}
+
+/* Vermelho */
+:root[data-theme="red"] {
+  --theme-bg-app: #140D0F;
+  --theme-bg-surface: #1B1214;
+  --theme-bg-elevated: #24171A;
+  --theme-bg-hover: #2B1B1F;
+  --theme-bg-active: #331B20;
+  --theme-border: #382328;
+  --theme-border-active: #F05A68;
+  --theme-border-modal: #4A2E35;
+  --theme-text-primary: #FAF1F2;
+  --theme-text-secondary: #C29FA5;
+  --theme-icon-muted: #A68288;
+  --theme-icon-active: #FF7582;
+  --theme-accent-primary: #D93848;
+  --theme-accent-primary-hover: #B92B39;
+  --theme-accent-primary-text: #FFFFFF;
+  --theme-surface-gradient: radial-gradient(circle at 50% 0%, #29161B 0%, #140D0F 60%);
+  --theme-shadow-button: 0 6px 18px rgba(217, 56, 72, 0.22);
+  --theme-shadow-overlay: 0 12px 28px rgba(10, 4, 6, 0.54);
+  --theme-backdrop-scrim: rgba(10, 4, 6, 0.74);
+}
+
+/* Rosa */
+:root[data-theme="pink"] {
+  --theme-bg-app: #150E16;
+  --theme-bg-surface: #1C131E;
+  --theme-bg-elevated: #261928;
+  --theme-bg-hover: #2E1E31;
+  --theme-bg-active: #351E38;
+  --theme-border: #3B263E;
+  --theme-border-active: #F472B6;
+  --theme-border-modal: #4E3252;
+  --theme-text-primary: #FDF2F8;
+  --theme-text-secondary: #C4A2C8;
+  --theme-icon-muted: #A884AD;
+  --theme-icon-active: #F9A8D4;
+  --theme-accent-primary: #E04F9F;
+  --theme-accent-primary-hover: #C63B88;
+  --theme-accent-primary-text: #FFFFFF;
+  --theme-surface-gradient: linear-gradient(180deg, #241527 0%, #150E16 58%);
+  --theme-shadow-button: 0 6px 18px rgba(224, 79, 159, 0.22);
+  --theme-shadow-overlay: 0 12px 28px rgba(12, 6, 13, 0.52);
+  --theme-backdrop-scrim: rgba(12, 6, 13, 0.73);
+}
+
+/* Laranja */
+:root[data-theme="orange"] {
+  --theme-bg-app: #15100C;
+  --theme-bg-surface: #1C1510;
+  --theme-bg-elevated: #261C15;
+  --theme-bg-hover: #2E2118;
+  --theme-bg-active: #362417;
+  --theme-border: #3B2B1F;
+  --theme-border-active: #FB923C;
+  --theme-border-modal: #4E3929;
+  --theme-text-primary: #FFF6EE;
+  --theme-text-secondary: #C7AC96;
+  --theme-icon-muted: #AB8D75;
+  --theme-icon-active: #FDBA74;
+  --theme-accent-primary: #E86A17;
+  --theme-accent-primary-hover: #C9570E;
+  --theme-accent-primary-text: #FFFFFF;
+  --theme-surface-gradient: radial-gradient(circle at 50% 0%, #2A1C12 0%, #15100C 62%);
+  --theme-shadow-button: 0 6px 16px rgba(232, 106, 23, 0.22);
+  --theme-shadow-overlay: 0 12px 26px rgba(12, 7, 3, 0.52);
+  --theme-backdrop-scrim: rgba(12, 7, 3, 0.73);
+}
+
+/* Ciano */
+:root[data-theme="cyan"] {
+  --theme-bg-app: #0B1418;
+  --theme-bg-surface: #0F1B20;
+  --theme-bg-elevated: #15252C;
+  --theme-bg-hover: #182B33;
+  --theme-bg-active: #152E38;
+  --theme-border: #1E3742;
+  --theme-border-active: #22D3EE;
+  --theme-border-modal: #294957;
+  --theme-text-primary: #ECF9FC;
+  --theme-text-secondary: #8EB3BF;
+  --theme-icon-muted: #739BA8;
+  --theme-icon-active: #67E8F9;
+  --theme-accent-primary: #0891B2;
+  --theme-accent-primary-hover: #0E7490;
+  --theme-accent-primary-text: #F7FCFE;
+  --theme-surface-gradient: linear-gradient(180deg, #102128 0%, #0B1418 52%);
+  --theme-shadow-button: 0 6px 16px rgba(8, 145, 178, 0.22);
+  --theme-shadow-overlay: 0 12px 28px rgba(4, 13, 17, 0.52);
+  --theme-backdrop-scrim: rgba(4, 13, 17, 0.72);
+}
+
+/* Preto minimalista — paleta preservada exatamente como aprovada */
+:root[data-theme="black-minimal"] {
+  --theme-bg-app: #0A0B0D;
+  --theme-bg-surface: #111317;
+  --theme-bg-elevated: #171A20;
+  --theme-bg-hover: #191D24;
+  --theme-bg-active: #1F232B;
+  --theme-border: #22262F;
+  --theme-border-active: #3A404D;
+  --theme-border-modal: #2A2F3A;
+  --theme-text-primary: #ECEEF2;
+  --theme-text-secondary: #8B92A0;
+  --theme-icon-muted: #7A8190;
+  --theme-icon-active: #ECEEF2;
+  --theme-accent-primary: #E6E8EC;
+  --theme-accent-primary-hover: #D4D8DF;
+  --theme-accent-primary-text: #0A0B0D;
+  --theme-surface-gradient: none;
+  --theme-shadow-button: none;
+  --theme-shadow-overlay: none;
+  --theme-backdrop-scrim: rgba(5, 6, 8, 0.72);
+}
+
+/* Branco */
+:root[data-theme="white"] {
+  --theme-bg-app: #F7F8FA;
+  --theme-bg-surface: #FFFFFF;
+  --theme-bg-elevated: #F0F2F5;
+  --theme-bg-hover: #EAECEF;
+  --theme-bg-active: #E3E7EE;
+  --theme-border: #DFE4EC;
+  --theme-border-active: #181A20;
+  --theme-border-modal: #CFD6E2;
+  --theme-text-primary: #14171F;
+  --theme-text-secondary: #5F6778;
+  --theme-icon-muted: #6D7587;
+  --theme-icon-active: #14171F;
+  --theme-accent-primary: #181A20;
+  --theme-accent-primary-hover: #2C303A;
+  --theme-accent-primary-text: #FFFFFF;
+  --theme-surface-gradient: none;
+  --theme-shadow-button: 0 4px 12px rgba(24, 26, 32, 0.12);
+  --theme-shadow-overlay: 0 12px 28px rgba(15, 23, 42, 0.12);
+  --theme-backdrop-scrim: rgba(15, 23, 42, 0.42);
+}
+
+/* Personalizado — o seletor de cor do usuário sobrescreve o acento */
+:root[data-theme="custom"] {
+  --theme-bg-app: var(--custom-bg-app, #111318);
+  --theme-bg-surface: var(--custom-bg-surface, #161920);
+  --theme-bg-elevated: var(--custom-bg-elevated, #1D212B);
+  --theme-bg-hover: var(--custom-bg-hover, #232834);
+  --theme-bg-active: var(--custom-bg-active, #2A3040);
+  --theme-border: var(--custom-border, #2C3240);
+  --theme-border-active: var(--custom-border-active, var(--theme-accent-primary));
+  --theme-border-modal: var(--custom-border-modal, #383F52);
+  --theme-text-primary: var(--custom-text-primary, #F2F4F8);
+  --theme-text-secondary: var(--custom-text-secondary, #9AA2B4);
+  --theme-icon-muted: var(--custom-icon-muted, #828B9E);
+  --theme-icon-active: var(--custom-icon-active, #F2F4F8);
+  --theme-accent-primary: var(--custom-accent-primary, #7C5CFF);
+  --theme-accent-primary-hover: var(--custom-accent-primary-hover, #6A4AF2);
+  --theme-accent-primary-text: var(--custom-accent-primary-text, #FFFFFF);
+  --theme-surface-gradient: var(--custom-surface-gradient, none);
+  --theme-shadow-button: var(--custom-shadow-button, none);
+  --theme-shadow-overlay: var(--custom-shadow-overlay, 0 12px 26px rgba(0, 0, 0, 0.45));
+  --theme-backdrop-scrim: var(--custom-backdrop-scrim, rgba(6, 8, 12, 0.72));
+}
+
+/* Modo claro para qualquer acento, exceto a paleta Branco que já é completa. */
+:root[data-playnory-mode="light"]:not([data-playnory-preset="white"]) {
+  --theme-bg-app: #F7F8FA;
+  --theme-bg-surface: #FFFFFF;
+  --theme-bg-elevated: #F0F2F5;
+  --theme-bg-hover: #EAECEF;
+  --theme-bg-active: #ECEEF3;
+  --theme-border: #E2E6EE;
+  --theme-border-active: color-mix(in srgb, var(--theme-accent-primary) 42%, #C8CEDB);
+  --theme-border-modal: #CFD6E2;
+  --theme-text-primary: #14171F;
+  --theme-text-secondary: #5F6778;
+  --theme-icon-muted: #6D7587;
+  --theme-icon-active: #14171F;
+  --theme-surface-gradient: none;
+  --theme-shadow-button: 0 4px 12px rgba(24, 26, 32, 0.10);
+  --theme-shadow-overlay: 0 12px 28px rgba(15, 23, 42, 0.12);
+  --theme-backdrop-scrim: rgba(15, 23, 42, 0.42);
+}
+
+/* Compatibilidade com os nomes de variáveis que já existem no style.css. */
+:root[data-playnory-mode] {
+  --pn-bg: var(--theme-bg-app);
+  --pn-surface: var(--theme-bg-surface);
+  --pn-surface-2: var(--theme-bg-elevated);
+  --pn-surface-3: var(--theme-bg-active);
+  --pn-border: var(--theme-border);
+  --pn-text: var(--theme-text-primary);
+  --pn-muted: var(--theme-text-secondary);
+  --pn-input: var(--theme-bg-elevated);
+  --pn-shadow: var(--theme-shadow-overlay);
+  --bg: var(--theme-bg-app);
+  --panel: var(--theme-bg-surface);
+  --panel2: var(--theme-bg-elevated);
+  --panel3: var(--theme-bg-hover);
+  --line: var(--theme-border);
+  --muted: var(--theme-text-secondary);
+}
+
+:root[data-playnory-mode] body {
+  background: var(--theme-bg-app) !important;
+  color: var(--theme-text-primary) !important;
+}
+
+:root[data-playnory-mode] .app {
+  background: var(--theme-surface-gradient), var(--theme-bg-app) !important;
+  color: var(--theme-text-primary) !important;
+}
+
+:root[data-playnory-mode] .topbar,
+:root[data-playnory-mode] .server-dock,
+:root[data-playnory-mode] .sidebar,
+:root[data-playnory-mode] .chat-header,
+:root[data-playnory-mode] .call-stage-main,
+:root[data-playnory-mode] .profile-modal,
+:root[data-playnory-mode] .community-settings-window,
+:root[data-playnory-mode] .community-settings-sidebar,
+:root[data-playnory-mode] .community-settings-main,
+:root[data-playnory-mode] .assistant-panel,
+:root[data-playnory-mode] .modal,
+:root[data-playnory-mode] .auth-card,
+:root[data-playnory-mode] .setup-card {
+  background-color: var(--theme-bg-surface) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text-primary) !important;
+}
+
+:root[data-playnory-mode] .search,
+:root[data-playnory-mode] .profile-trigger,
+:root[data-playnory-mode] .composer,
+:root[data-playnory-mode] .assistant-composer,
+:root[data-playnory-mode] .assistant-message-bubble,
+:root[data-playnory-mode] .message-attachment,
+:root[data-playnory-mode] .emoji-picker-popover,
+:root[data-playnory-mode] .community-settings-section,
+:root[data-playnory-mode] .community-settings-card,
+:root[data-playnory-mode] .profile-settings-tabs,
+:root[data-playnory-mode] .appearance-custom-section {
+  background-color: var(--theme-bg-elevated) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text-primary) !important;
+}
+
+:root[data-playnory-mode] .channel:hover,
+:root[data-playnory-mode] .icon-button:hover,
+:root[data-playnory-mode] .server-icon:not(.active):hover,
+:root[data-playnory-mode] .composer-tool-button:hover,
+:root[data-playnory-mode] .assistant-quick-prompts button:hover,
+:root[data-playnory-mode] .call-dock-btn:hover,
+:root[data-playnory-mode] .secondary-button:hover {
+  background-color: var(--theme-bg-hover) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text-primary) !important;
+}
+
+:root[data-playnory-mode] .channel.selected,
+:root[data-playnory-mode] .server-icon.active,
+:root[data-playnory-mode] .community-settings-nav button.active,
+:root[data-playnory-mode] .profile-settings-tabs button.active,
+:root[data-playnory-mode] .stage-switch-btn.active {
+  background: var(--theme-bg-active) !important;
+  border-color: var(--theme-border-active) !important;
+  color: var(--theme-text-primary) !important;
+  box-shadow: none !important;
+}
+
+:root[data-playnory-mode] .brand-mark,
+:root[data-playnory-mode] .primary,
+:root[data-playnory-mode] .send-button,
+:root[data-playnory-mode] .assistant-fab,
+:root[data-playnory-mode] .assistant-composer button,
+:root[data-playnory-mode] .community-settings-primary {
+  background: var(--theme-accent-primary) !important;
+  border-color: transparent !important;
+  color: var(--theme-accent-primary-text) !important;
+  box-shadow: var(--theme-shadow-button) !important;
+}
+
+:root[data-playnory-mode] .primary:hover,
+:root[data-playnory-mode] .send-button:hover,
+:root[data-playnory-mode] .assistant-fab:hover,
+:root[data-playnory-mode] .assistant-composer button:hover,
+:root[data-playnory-mode] .community-settings-primary:hover {
+  background: var(--theme-accent-primary-hover) !important;
+}
+
+:root[data-playnory-mode] .channel.selected svg,
+:root[data-playnory-mode] .channel-name svg,
+:root[data-playnory-mode] .eyebrow,
+:root[data-playnory-mode] .soon,
+:root[data-playnory-mode] .link-btn,
+:root[data-playnory-mode] .assistant-intro-note svg,
+:root[data-playnory-mode] .assistant-quick-prompts button svg {
+  color: var(--theme-icon-active) !important;
+}
+
+:root[data-playnory-mode] .icon-button,
+:root[data-playnory-mode] .header-actions,
+:root[data-playnory-mode] .side-bottom,
+:root[data-playnory-mode] .channel,
+:root[data-playnory-mode] .assistant-heading-copy span,
+:root[data-playnory-mode] .assistant-footnote,
+:root[data-playnory-mode] .community-settings-description {
+  color: var(--theme-icon-muted);
+}
+
+:root[data-playnory-mode] .modal,
+:root[data-playnory-mode] .profile-modal,
+:root[data-playnory-mode] .emoji-picker-popover,
+:root[data-playnory-mode] .assistant-panel {
+  border-color: var(--theme-border-modal) !important;
+  box-shadow: var(--theme-shadow-overlay) !important;
+}
+
+:root[data-playnory-mode] input,
+:root[data-playnory-mode] textarea,
+:root[data-playnory-mode] select {
+  color: var(--theme-text-primary);
+  border-color: var(--theme-border);
+}
+
+:root[data-playnory-mode] input:focus,
+:root[data-playnory-mode] textarea:focus,
+:root[data-playnory-mode] select:focus {
+  border-color: var(--theme-border-active) !important;
+  box-shadow: none !important;
+}
+
+/* No Preto minimalista, ações e seleções permanecem neutras e sem brilho. */
+:root[data-theme="black-minimal"] .server-icon.active,
+:root[data-theme="black-minimal"] .primary,
+:root[data-theme="black-minimal"] .send-button,
+:root[data-theme="black-minimal"] .assistant-fab,
+:root[data-theme="black-minimal"] .brand-mark {
+  box-shadow: none !important;
+}
+
+:root[data-theme="black-minimal"] .server-icon.active {
+  background: #1F232B !important;
+  border: 1px solid #3A404D !important;
+  color: #ECEEF2 !important;
+}
+
+:root[data-theme="black-minimal"] .brand-mark {
+  background: #E6E8EC !important;
+  color: #0A0B0D !important;
+}
+
+:root[data-theme="black-minimal"] .primary,
+:root[data-theme="black-minimal"] .send-button,
+:root[data-theme="black-minimal"] .assistant-fab,
+:root[data-theme="black-minimal"] .assistant-composer button,
+:root[data-theme="black-minimal"] .community-settings-primary {
+  border-radius: 9px;
+}

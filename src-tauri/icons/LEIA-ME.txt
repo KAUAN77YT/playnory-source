@@ -1,0 +1,7 @@
+PLAYNORY - PACOTE DE ICONES
+
+Este pacote substitui os icones padrao do Tauri.
+Copie todos os arquivos desta pasta para: projeto\src-tauri\icons\
+Aceite substituir os arquivos existentes.
+
+A imagem usa a marca Playnory em roxo e azul sobre fundo escuro.

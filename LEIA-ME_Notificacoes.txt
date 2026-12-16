@@ -1,0 +1,37 @@
+PLAYNORY — CENTRAL DE NOTIFICAÇÕES
+
+CONTEÚDO
+- src/App.jsx: App com central de notificações, contador, marcação como lida,
+  preferências e alertas opcionais do sistema.
+- src/playnory-notifications.css: estilos isolados da central.
+- supabase/playnory_notificacoes.sql: tabelas, RLS, gatilhos e realtime.
+
+INSTALAÇÃO
+1. Faça backup do src/App.jsx atual.
+2. No Supabase SQL Editor, abra uma consulta nova, cole o conteúdo de
+   supabase/playnory_notificacoes.sql e execute uma vez.
+3. Depois, copie src/App.jsx e src/playnory-notifications.css deste pacote
+   para a pasta src do projeto. Não substitua style.css nem playnory-themes.css.
+4. Execute npm.cmd run build antes de iniciar o aplicativo.
+5. Execute npm.cmd run dev e teste o sino no topo.
+
+EVENTOS AUTOMÁTICOS
+- Pedido de amizade recebido e pedido aceito.
+- Nova mensagem privada.
+- Menção em canal digitada como @username (separada por espaço/pontuação).
+- Resposta em um tópico do fórum.
+- Novo membro entrando em uma comunidade (notifica o proprietário).
+
+CONTROLES
+- A lista é privada para cada usuário.
+- O usuário pode marcar uma notificação ou todas como lidas.
+- Preferências podem desligar tipos de eventos.
+- Não perturbe silencia alertas do sistema, mas mantém notificações na central.
+- Alertas do Windows são opcionais e só são habilitados após o usuário permitir.
+
+OBSERVAÇÕES
+- A migração cria a tabela user_notifications e notification_preferences.
+- As notificações de eventos são geradas por gatilhos no Supabase.
+- O recurso depende de Realtime habilitado para a tabela user_notifications.
+- O detector de menções funciona com @username; não inclui autocomplete de menções nesta etapa.
+- As notificações do sistema dependem do suporte do navegador/WebView e da permissão do usuário.

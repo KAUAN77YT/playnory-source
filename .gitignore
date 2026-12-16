@@ -1,0 +1,24 @@
+# Dependencias
+node_modules/
+
+# Builds
+dist/
+release/
+src-tauri/target/
+
+# Credenciais
+.env*
+!.env.example
+
+# Temporarios
+*.log
+*.lnk
+*.backup-*
+
+# Estado local do Supabase
+supabase/.temp/
+
+# Backups antigos locais
+*backup*
+*antigo*
+*antes*

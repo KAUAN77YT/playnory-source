@@ -1,0 +1,28 @@
+PLAYNORY — SQUAD BOARD + REPLAY ROOM
+
+ARQUIVOS
+- App.jsx: versão completa do App.jsx com Squad Board e Replay Room integrados.
+- playnory-squad-tools.css: estilos novos e isolados dessas duas telas.
+
+INSTALAÇÃO (WINDOWS / POWERSHELL)
+1. Pare o Vite com Ctrl+C.
+2. Faça backup de src\App.jsx: Copy-Item .\src\App.jsx .\src\App_antes_squad_replay.backup.jsx -Force
+3. Extraia este ZIP na raiz do projeto (a pasta que contém src), substituindo src\App.jsx e adicionando src\playnory-squad-tools.css.
+4. Execute npm.cmd run build.
+5. Se o build passar, execute npm.cmd run dev e teste no navegador.
+
+O QUE FOI ADICIONADO
+- Squad Board: nome da operação, jogo, fase, equipe/funções, status de prontidão, grade tática com pontos, estratégia e checklist.
+- Replay Room: reprodução de um arquivo de vídeo local ou link direto, marcações por timestamp, categorias, notas e navegação para os momentos marcados.
+- Botões próprios na barra inferior para abrir as duas ferramentas.
+- Os dados do Squad Board e as marcações do Replay Room são salvos no localStorage, separados por comunidade neste dispositivo.
+- As opções 4K 120 FPS e 1080p 60 FPS foram preservadas no seletor de transmissão, junto com 1080p 30 FPS, 720p 60 FPS, 720p 30 FPS e 480p 30 FPS.
+
+LIMITAÇÕES DESTA PRIMEIRA VERSÃO
+- Os quadros e anotações são locais ao navegador/dispositivo; ainda não são sincronizados com os outros membros da comunidade.
+- Um vídeo selecionado do computador é reproduzido localmente e não é enviado ao Supabase. Se a página for recarregada, será necessário selecioná-lo novamente. Para links, use uma URL direta para um arquivo de vídeo compatível.
+- O Replay Room ainda não importa automaticamente replays de Fortnite, Valorant ou outros jogos.
+- A próxima etapa para colaboração real é criar tabelas e políticas RLS no Supabase e um fluxo de armazenamento/compartilhamento de gravações.
+
+IMPORTANTE
+A base preserva a estrutura de comunidades, fóruns, temas, notificações, chamadas LiveKit, Squad IQ e configurações de aparência existente no arquivo de referência. O arquivo foi montado a partir da versão arquivada mais recente disponível e recebeu novamente as duas opções de qualidade de transmissão adicionadas depois dela. Faça o build no seu projeto antes de continuar.

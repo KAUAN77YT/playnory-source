@@ -1,0 +1,22 @@
+PLAYNORY — APP COM TEMAS E CARGOS
+
+O QUE FOI INTEGRADO
+- Base: App(4).jsx, que já contém fóruns, amizades com requester_id/addressee_id e a área de cargos/permissões.
+- Aparência: nove paletas, modo claro/escuro, cor personalizada e salvamento local da preferência.
+- O CSS existente do projeto (src/style.css) NÃO foi substituído.
+- Nenhum SQL foi executado e nenhuma tabela do Supabase foi alterada.
+
+INSTALAÇÃO
+1. Pare o servidor Vite com Ctrl+C.
+2. Na raiz do projeto, faça um backup: Copy-Item .\src\App.jsx .\src\App.antes-temas.backup.jsx -Force
+3. Extraia este ZIP na raiz da pasta do projeto, mantendo a estrutura src/.
+4. Confirme que existem os arquivos src\App.jsx e src\playnory-themes.css.
+5. Rode: npm.cmd run build
+6. Se o build passar, rode: npm.cmd run dev
+
+IMPORTANTE
+- Não substitua src/style.css.
+- O CSS de temas é carregado pelo novo App.jsx.
+- As preferências ficam salvas neste dispositivo; sincronização com Android/ outros dispositivos não faz parte desta etapa.
+- A área de cargos depende da estrutura das tabelas/RLS no Supabase. Este pacote não cria nem altera tabelas.
+- Teste primeiro no navegador. Não gere o instalador antes de validar fóruns, amizades, perfil, temas e chamadas.
