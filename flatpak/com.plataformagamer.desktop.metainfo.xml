@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.plataformagamer.desktop</id>
+
+  <name>Playnory</name>
+
+  <summary>Uma plataforma social criada para jogadores</summary>
+
+  <metadata_license>CC0-1.0</metadata_license>
+
+  <description>
+    <p>
+      Playnory é uma plataforma social gamer independente
+      que conecta jogadores por meio de comunidades,
+      mensagens, chamadas e ferramentas de equipe.
+    </p>
+
+    <p>Principais recursos:</p>
+
+    <ul>
+      <li>Comunidades, canais de texto e fóruns.</li>
+      <li>Amizades e mensagens privadas.</li>
+      <li>Chamadas de voz e vídeo.</li>
+      <li>Compartilhamento de tela.</li>
+      <li>Envio de imagens, GIFs e vídeos.</li>
+      <li>Playnory Squad IQ para encontrar jogadores.</li>
+      <li>Playnory Replay Room para revisar partidas.</li>
+      <li>Assistente Pessoal Gamer com inteligência artificial.</li>
+      <li>Perfis e personalização de aparência.</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">
+    com.plataformagamer.desktop.desktop
+  </launchable>
+
+  <provides>
+    <binary>app</binary>
+  </provides>
+
+  <url type="homepage">
+    https://playnory.leocadiorejane26.workers.dev/
+  </url>
+
+  <releases>
+    <release version="0.2.4" date="2026-12-16"/>
+  </releases>
+</component>

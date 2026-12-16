@@ -1,0 +1,53 @@
+
+id: com.plataformagamer.desktop
+
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+
+command: app
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=ipc
+  - --share=network
+  - --socket=pulseaudio
+  - --env=GST_PLUGIN_PATH=/app/lib/Playnory/gstreamer-1.0
+
+modules:
+  - name: playnory
+    buildsystem: simple
+
+    sources:
+      - type: file
+        path: Playnory_0.2.4_amd64.deb
+        only-arches:
+          - x86_64
+
+      - type: file
+        path: com.plataformagamer.desktop.metainfo.xml
+
+    build-commands:
+      - mkdir -p deb-extract
+      - ar -x --output=deb-extract Playnory_0.2.4_amd64.deb
+      - tar -xzf deb-extract/data.tar.gz -C deb-extract
+
+      - install -Dm755 deb-extract/usr/bin/app /app/bin/app
+
+      - mkdir -p /app/lib/Playnory
+      - cp -a deb-extract/usr/lib/Playnory/. /app/lib/Playnory/
+      - find /app/lib/Playnory -type f -exec chmod 644 {} \;
+
+      - sed -i 's/^Icon=.*/Icon=com.plataformagamer.desktop/' deb-extract/usr/share/applications/Playnory.desktop
+
+      - install -Dm644 deb-extract/usr/share/applications/Playnory.desktop /app/share/applications/com.plataformagamer.desktop.desktop
+
+      - install -Dm644 deb-extract/usr/share/icons/hicolor/32x32/apps/app.png /app/share/icons/hicolor/32x32/apps/com.plataformagamer.desktop.png
+
+      - install -Dm644 deb-extract/usr/share/icons/hicolor/128x128/apps/app.png /app/share/icons/hicolor/128x128/apps/com.plataformagamer.desktop.png
+
+      - install -Dm644 deb-extract/usr/share/icons/hicolor/256x256@2/apps/app.png /app/share/icons/hicolor/512x512/apps/com.plataformagamer.desktop.png
+
+      - install -Dm644 com.plataformagamer.desktop.metainfo.xml /app/share/metainfo/com.plataformagamer.desktop.metainfo.xml

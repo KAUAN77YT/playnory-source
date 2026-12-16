@@ -1,0 +1,39 @@
+
+name: Build Playnory Flatpak
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-flatpak:
+    name: Build Playnory for Discover and SteamOS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+
+    steps:
+      - name: Download source code
+        uses: actions/checkout@v7
+
+      - name: Verify Flatpak files
+        run: |
+          test -f flatpak/com.plataformagamer.desktop.yml
+          test -f flatpak/com.plataformagamer.desktop.metainfo.xml
+          test -f flatpak/Playnory_0.2.4_amd64.deb
+          echo "Arquivos do Playnory encontrados."
+
+      - name: Build Playnory Flatpak
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: flatpak/com.plataformagamer.desktop.yml
+          bundle: Playnory-0.2.4-x86_64.flatpak
+          arch: x86_64
+          verbose: true
+          upload-artifact: true
+          artifact-name: Playnory-Flatpak-0.2.4
