@@ -1,5 +1,5 @@
 name: Validate Playnory 0.2.5
-# Runs on isolated integration-branch updates; does not publish installers.
+# Builds an isolated web preview; does not publish to production or create installers.
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   web-build:
-    name: Install dependencies and build Vite app
+    name: Install dependencies, build, and package web preview
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -30,3 +30,11 @@ jobs:
 
       - name: Build Playnory
         run: npm run build
+
+      - name: Package web preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: Playnory-0.2.5-R6-web-preview
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
