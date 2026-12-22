@@ -8,6 +8,11 @@ import './playnory-themes.css';
 import './playnory-notifications.css';
 import './playnory-stream.css';
 import './playnory-squad-tools.css';
+import './styles/playnory-members-sidebar.css';
+import { useCommunityRoster } from './hooks/useCommunityRoster';
+import { useMemberListMode } from './hooks/useMemberListMode';
+import { CommunityMembersSidebar } from './components/CommunityMembersSidebar';
+import { MemberListModeControls } from './components/MemberListModeControls';
 
 import {
   Gamepad2,
@@ -855,6 +860,37 @@ if (active) {
   const [voiceParticipants, setVoiceParticipants] = useState([]);
   const [callSeconds, setCallSeconds] = useState(0);
   const [stageTab, setStageTab] = useState('call');
+
+  const memberListMode = useMemberListMode();
+  const shouldLoadCommunityRoster = Boolean(
+    isConfigured && session?.user?.id && activeServer !== 'demo' &&
+    (communitySettingsOpen || (viewMode === 'community' && communitySection === 'chat' && stageTab === 'chat'))
+  );
+  const communityRoster = useCommunityRoster({
+    supabase, serverId: activeServer, currentUserId: session?.user?.id || '', enabled: shouldLoadCommunityRoster,
+  });
+  const shouldShowMembersSidebar = Boolean(
+    viewMode === 'community' && communitySection === 'chat' && stageTab === 'chat' &&
+    activeServer !== 'demo' && session?.user?.id
+  );
+  const mobileMembersDrawerOpen = Boolean(
+    shouldShowMembersSidebar && memberListMode.isMobileViewport && memberListMode.mobileDrawerOpen
+  );
+  const assistantSidebarOffset = !shouldShowMembersSidebar || memberListMode.isMobileViewport
+    ? '0px'
+    : memberListMode.effectiveMode === 'normal'
+      ? 'calc(var(--pn-members-sidebar-normal-width, 260px) + var(--pn-members-sidebar-gap, 12px))'
+      : memberListMode.effectiveMode === 'compact'
+        ? 'calc(var(--pn-members-sidebar-compact-width, 68px) + var(--pn-members-sidebar-gap, 12px))'
+        : '0px';
+
+  useEffect(() => {
+    if (!shouldShowMembersSidebar && memberListMode.mobileDrawerOpen) memberListMode.closeMobileDrawer();
+  }, [shouldShowMembersSidebar, memberListMode.mobileDrawerOpen, memberListMode.closeMobileDrawer]);
+
+  useEffect(() => {
+    memberListMode.closeMobileDrawer();
+  }, [activeServer, memberListMode.closeMobileDrawer]);
 
   const currentSquadBoardGameForEffect = (squadBoards[activeServer] || createDefaultSquadBoard()).game;
 
@@ -3226,6 +3262,8 @@ function handleAssistantSubmit(event) {
   }
 
   async function signOut() {
+    communityRoster.clearRosterCache();
+    memberListMode.closeMobileDrawer();
     if (roomRef.current) {
       const room = roomRef.current;
       roomRef.current = null;
@@ -3269,6 +3307,9 @@ function handleAssistantSubmit(event) {
 
  function handleProfileSaved(updatedProfile) {
   setProfile(updatedProfile);
+  if (activeServer && activeServer !== 'demo') {
+    communityRoster.invalidateRoster(activeServer, { reload: true, silent: true });
+  }
 
   setMessages((current) =>
     current.map((message) =>
@@ -3629,7 +3670,7 @@ function handleCommunityUpdated(updatedServer) {
   }
 
   return (
-    <div className="app">
+    <div className="app" style={{ "--pn-members-sidebar-offset": assistantSidebarOffset }}>
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark small">
@@ -5283,7 +5324,9 @@ function handleCommunityUpdated(updatedServer) {
                 </div>
               </main>
             ) : (
-            <main className="chat-area call-stage-main">
+            <div className="chat-body-shell" data-members-mode={memberListMode.effectiveMode}>
+              <div className="chat-thread-column" aria-hidden={mobileMembersDrawerOpen} inert={mobileMembersDrawerOpen ? true : undefined}>
+                <main className="chat-area call-stage-main">
               <div className="chat-header">
                 <div>
                   <div className="channel-name">
@@ -5336,6 +5379,19 @@ function handleCommunityUpdated(updatedServer) {
                     <MessageCircle size={15} />
                     Chat
                   </button>
+                  {shouldShowMembersSidebar && (
+                    <MemberListModeControls
+                      panelId="playnory-members-sidebar-panel"
+                      savedMode={memberListMode.savedMode}
+                      effectiveMode={memberListMode.effectiveMode}
+                      isResponsiveOverride={memberListMode.isResponsiveOverride}
+                      isMobileViewport={memberListMode.isMobileViewport}
+                      mobileDrawerOpen={memberListMode.mobileDrawerOpen}
+                      mobileTriggerRef={memberListMode.mobileTriggerRef}
+                      onSelectMode={memberListMode.setSavedMode}
+                      onToggleMobileDrawer={memberListMode.toggleMobileDrawer}
+                    />
+                  )}
                 </div>
               </div>
 
@@ -5742,7 +5798,24 @@ function handleCommunityUpdated(updatedServer) {
                   )}
                 </>
               )}
-            </main>
+                </main>
+              </div>
+              {shouldShowMembersSidebar &&
+                (!memberListMode.isMobileViewport || mobileMembersDrawerOpen) && (
+                  <CommunityMembersSidebar
+                    panelId="playnory-members-sidebar-panel"
+                    mode={memberListMode.effectiveMode}
+                    isResponsiveOverride={memberListMode.isResponsiveOverride}
+                    isMobileOverlay={mobileMembersDrawerOpen}
+                    roster={communityRoster.roster}
+                    voiceParticipants={voiceParticipants}
+                    currentUserId={session?.user?.id || ''}
+                    onOpenPublicProfile={openPublicProfile}
+                    onRefresh={() => communityRoster.fetchRoster(activeServer, { force: true, silent: false })}
+                    onCloseMobileOverlay={memberListMode.closeMobileDrawer}
+                  />
+                )}
+            </div>
             )}
           </>
         )}
@@ -6031,6 +6104,7 @@ function handleCommunityUpdated(updatedServer) {
             }
           }}
           setNotice={setNotice}
+          rosterState={communityRoster}
         />
       )}
 
@@ -6040,8 +6114,10 @@ function handleCommunityUpdated(updatedServer) {
         !communitySettingsOpen &&
         !newServer && (
           <section
-            className="assistant-panel"
+            className={`assistant-panel ${mobileMembersDrawerOpen ? 'is-drawer-open' : ''}`}
             aria-label="Assistente Pessoal Gamer"
+            aria-hidden={mobileMembersDrawerOpen}
+            inert={mobileMembersDrawerOpen ? true : undefined}
           >
             <header className="assistant-panel-header">
               <div className="assistant-brand-icon">
@@ -6182,7 +6258,9 @@ function handleCommunityUpdated(updatedServer) {
             type="button"
             className={`assistant-fab ${
               assistantOpen ? 'is-open' : ''
-            }`}
+            } ${mobileMembersDrawerOpen ? 'is-drawer-open' : ''}`}
+            aria-hidden={mobileMembersDrawerOpen}
+            inert={mobileMembersDrawerOpen ? true : undefined}
             onClick={() =>
               setAssistantOpen((current) => !current)
             }
@@ -6345,7 +6423,8 @@ function CommunitySettings({
   onClose,
   onServerUpdated,
   onChannelsChanged,
-  setNotice
+  setNotice,
+  rosterState
 }) {
   const [serverForm, setServerForm] = useState({
     name: server?.name || '',
@@ -6359,32 +6438,42 @@ function CommunitySettings({
   const [editingChannelId, setEditingChannelId] = useState('');
   const [editingChannelName, setEditingChannelName] = useState('');
 
-  const [currentRole, setCurrentRole] = useState('member');
-  const [roleLoading, setRoleLoading] = useState(true);
-  const [roleError, setRoleError] = useState('');
-
-  const [members, setMembers] = useState([]);
-  const [membersLoading, setMembersLoading] = useState(false);
-  const [membersError, setMembersError] = useState('');
-
   const [saving, setSaving] = useState(false);
   const [busyMemberId, setBusyMemberId] = useState('');
 
-  const [communityRoles, setCommunityRoles] = useState([]);
-  const [rolesLoading, setRolesLoading] = useState(false);
+  const roster = rosterState?.roster || {};
+  const members = (roster.members || []).map((member) => ({
+    ...member,
+    profile: {
+      id: member.user_id, username: member.username, avatar_url: member.avatar_url,
+      banner_url: member.banner_url, bio: member.bio,
+      status_text: member.status_text, favorite_game: member.favorite_game,
+    },
+  }));
+  const communityRoles = Array.isArray(roster.roles) ? roster.roles : [];
+  const rosterLoading = roster.status === 'idle' || roster.status === 'loading';
+  const membersLoading = rosterLoading;
+  const rolesLoading = rosterLoading;
+  const roleLoading = rosterLoading;
+  const membersError = roster.status === 'error' ? roster.error : '';
+  const rosterRolesError = [roster.partialErrors?.roles, roster.partialErrors?.assignments].filter(Boolean).join(' ');
+  const roleError = roster.status === 'error' ? roster.error : '';
   const [rolesError, setRolesError] = useState('');
+
   const [roleEditor, setRoleEditor] = useState({
-    id: '',
-    name: '',
-    description: '',
-    color: '#8B5CF6',
+    id: '', name: '', description: '', color: '#8B5CF6',
     permissions: { ...EMPTY_COMMUNITY_ROLE_PERMISSIONS }
   });
   const [roleSaving, setRoleSaving] = useState(false);
   const [roleDeletingId, setRoleDeletingId] = useState('');
-  const [currentPermissions, setCurrentPermissions] = useState({});
 
-  const isOwner = server?.owner_id === session?.user?.id;
+  const currentRosterMember = members.find((member) => member.user_id === session?.user?.id);
+  const currentRole = server?.owner_id === session?.user?.id || currentRosterMember?.role === 'owner'
+    ? 'owner' : currentRosterMember?.role || 'member';
+  const currentPermissions = (currentRosterMember?.customRoles || []).reduce(
+    (all, role) => ({ ...all, ...(role.permissions || {}) }), {}
+  );
+  const isOwner = currentRole === 'owner';
   const isAdmin = currentRole === 'admin';
   const canManageRoles = isOwner || Boolean(currentPermissions.manage_roles);
   const canManageChannels =
@@ -6403,188 +6492,16 @@ function CommunitySettings({
   }, [server?.id, server?.name, server?.icon]);
 
   /* =========================================================
-     DESCOBRIR CARGO E PERMISSÕES DO USUÁRIO ATUAL
+     ATUALIZAR O ROSTER COMPARTILHADO
   ========================================================= */
 
-  useEffect(() => {
-    let active = true;
-
-    async function loadCurrentRole() {
-      if (!server?.id || !session?.user?.id) return;
-
-      setRoleLoading(true);
-      setRoleError('');
-
-      try {
-        let nextRole = 'member';
-
-        if (server.owner_id === session.user.id) {
-          nextRole = 'owner';
-        } else {
-          const { data, error } = await supabase
-            .from('server_members')
-            .select('role')
-            .eq('server_id', server.id)
-            .eq('user_id', session.user.id)
-            .maybeSingle();
-
-          if (error) throw error;
-          nextRole = data?.role || 'member';
-        }
-
-        let mergedPermissions = {};
-
-        if (nextRole !== 'owner') {
-          const { data: assignments, error: assignmentError } = await supabase
-            .from('community_member_roles')
-            .select('role_id')
-            .eq('server_id', server.id)
-            .eq('user_id', session.user.id);
-
-          if (assignmentError) {
-            throw new Error(
-              'O sistema de cargos ainda precisa ser configurado no Supabase. ' +
-              'A estrutura das tabelas de cargos será criada na próxima etapa.'
-            );
-          }
-
-          const roleIds = (assignments || []).map((item) => item.role_id).filter(Boolean);
-
-          if (roleIds.length) {
-            const { data: assignedRoles, error: assignedRolesError } = await supabase
-              .from('community_roles')
-              .select('permissions')
-              .eq('server_id', server.id)
-              .in('id', roleIds);
-
-            if (assignedRolesError) throw assignedRolesError;
-
-            mergedPermissions = (assignedRoles || []).reduce((all, item) => ({
-              ...all,
-              ...(item.permissions || {})
-            }), {});
-          }
-        }
-
-        if (!active) return;
-        setCurrentRole(nextRole);
-        setCurrentPermissions(mergedPermissions);
-      } catch (error) {
-        if (!active) return;
-        setRoleError(error.message || 'Não foi possível verificar suas permissões.');
-        setCurrentPermissions({});
-        setCurrentRole(server.owner_id === session.user.id ? 'owner' : 'member');
-      } finally {
-        if (active) setRoleLoading(false);
-      }
-    }
-
-    void loadCurrentRole();
-
-    return () => {
-      active = false;
-    };
-  }, [server?.id, server?.owner_id, session?.user?.id]);
-
-  /* =========================================================
-     CARREGAR MEMBROS
-  ========================================================= */
-
-  async function loadMembers() {
-    if (!server?.id) return;
-
-    setMembersLoading(true);
-    setMembersError('');
-
-    try {
-      const { data, error } = await supabase
-        .from('server_members')
-        .select('user_id,role,joined_at')
-        .eq('server_id', server.id)
-        .order('joined_at', { ascending: true });
-
-      if (error) throw error;
-
-      const rows = data || [];
-      const memberIds = rows.map((item) => item.user_id).filter(Boolean);
-
-      let profileMap = new Map();
-      if (memberIds.length) {
-        const { data: profileRows, error: profileError } = await supabase
-          .from('profiles')
-          .select('id,username,avatar_url')
-          .in('id', memberIds);
-
-        if (profileError) throw profileError;
-        profileMap = new Map((profileRows || []).map((item) => [item.id, item]));
-      }
-
-      let loadedRoles = [];
-      let loadedAssignments = [];
-      setCommunityRoles([]);
-      setRolesLoading(true);
-      const { data: roleRows, error: roleRowsError } = await supabase
-        .from('community_roles')
-        .select('id,server_id,name,description,color,position,permissions,is_system')
-        .eq('server_id', server.id)
-        .order('position', { ascending: true });
-
-      if (roleRowsError) {
-        setRolesError(
-          'A estrutura de cargos personalizados ainda não foi criada no Supabase. ' +
-          'A interface ficará pronta, mas salvar e atribuir cargos depende da migração SQL.'
-        );
-      } else {
-        loadedRoles = roleRows || [];
-        setCommunityRoles(loadedRoles);
-        setRolesError('');
-
-        const { data: assignmentRows, error: assignmentError } = await supabase
-          .from('community_member_roles')
-          .select('user_id,role_id')
-          .eq('server_id', server.id);
-
-        if (assignmentError) {
-          setRolesError(
-            'A tabela de atribuição de cargos ainda não existe no Supabase. ' +
-            'A interface ficará pronta, mas atribuir cargos depende da migração SQL.'
-          );
-        } else {
-          loadedAssignments = assignmentRows || [];
-        }
-      }
-
-      const rolesById = new Map(loadedRoles.map((item) => [item.id, item]));
-
-      setMembers(
-        rows.map((item) => ({
-          ...item,
-          profile: profileMap.get(item.user_id) || null,
-          customRoles: loadedAssignments
-            .filter((assignment) => assignment.user_id === item.user_id)
-            .map((assignment) => rolesById.get(assignment.role_id))
-            .filter(Boolean)
-        }))
-      );
-    } catch (error) {
-      setMembers([]);
-      setMembersError(error.message || 'Não foi possível carregar os membros.');
-    } finally {
-      setMembersLoading(false);
-      setRolesLoading(false);
-    }
+  async function loadMembers({ silent = true } = {}) {
+    if (!server?.id || typeof rosterState?.fetchRoster !== 'function') return null;
+    const result = await rosterState.fetchRoster(server.id, { force: true, silent });
+    if (result?.status === 'error') setRolesError(result.error || 'Não foi possível atualizar os membros da comunidade.');
+    else setRolesError('');
+    return result;
   }
-
-  useEffect(() => {
-    if (
-      activeTab === 'membros' ||
-      activeTab === 'cargos' ||
-      activeTab === 'moderacao'
-    ) {
-      void loadMembers();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, server?.id]);
 
   /* =========================================================
      SALVAR NOME E ÍCONE
@@ -7523,7 +7440,7 @@ function CommunitySettings({
                   <button
                     type="button"
                     className="community-settings-secondary"
-                    onClick={loadMembers}
+                    onClick={() => void loadMembers({ silent: false })}
                     disabled={membersLoading}
                   >
                     {membersLoading ? (
@@ -7679,10 +7596,10 @@ function CommunitySettings({
                   </p>
                 )}
 
-                {(rolesError || roleError) && (
+                {(rolesError || rosterRolesError || roleError) && (
                   <div className="community-settings-error" style={{ marginTop: 14 }}>
                     <AlertTriangle size={17} />
-                    <span>{rolesError || roleError}</span>
+                    <span>{rolesError || rosterRolesError || roleError}</span>
                   </div>
                 )}
 
