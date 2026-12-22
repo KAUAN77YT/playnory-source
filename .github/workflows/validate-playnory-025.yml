@@ -1,4 +1,5 @@
 name: Validate Playnory 0.2.5
+# Runs on isolated integration-branch updates; does not publish installers.
 
 on:
   push:
