@@ -1,0 +1,31 @@
+name: Validate Playnory 0.2.5
+
+on:
+  push:
+    branches:
+      - playnory-0.2.5-members-sidebar-chatgpt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web-build:
+    name: Install dependencies and build Vite app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Playnory
+        run: npm run build
