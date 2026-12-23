@@ -241,7 +241,7 @@ async fn run_call(
                     }
                     Some(CallCommand::SetCamera(enabled)) => {
                         if enabled && camera_capture.is_none() {
-                            match start_camera_capture(&room).await {
+                            match start_camera_capture(&room, &display_name, events.clone()).await {
                                 Ok(handle) => {
                                     camera_capture = Some(handle);
                                     let _ = events.send(CallEvent::CameraChanged(true));
