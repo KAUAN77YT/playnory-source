@@ -27,7 +27,7 @@ fn main() {
 }
 
 fn forward(target: &str, fallbacks: &[&str]) {
-    let value = env::var(target).ok().or_else(|| {
+    let value = env::var(target).ok().filter(|value| !value.trim().is_empty()).or_else(|| {
         fallbacks.iter().find_map(|key| env::var(key).ok())
     });
 
