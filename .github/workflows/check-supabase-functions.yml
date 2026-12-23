@@ -1,5 +1,9 @@
 name: Supabase Edge Function Check
 
+concurrency:
+  group: supabase-functions-check-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
