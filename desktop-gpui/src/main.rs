@@ -1917,7 +1917,7 @@ impl PlaynoryDesktop {
                     ("1080p · 60", "1080p60"),
                     ("4K · 120", "4k120"),
                 ];
-                let mut quality_row = div().flex().items_center().gap_2().wrap();
+                let mut quality_row = div().flex().items_center().gap_2();
                 for (index, (label, quality)) in qualities.iter().enumerate() {
                     let quality_value = (*quality).to_string();
                     quality_row = quality_row.child(
