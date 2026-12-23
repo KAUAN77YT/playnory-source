@@ -7,6 +7,7 @@ on:
       - playnory-2.0-gpui
     paths:
       - "supabase/functions/livekit-token/**"
+      - "supabase/deno.json"
       - ".github/workflows/check-supabase-functions.yml"
   pull_request:
     branches:
