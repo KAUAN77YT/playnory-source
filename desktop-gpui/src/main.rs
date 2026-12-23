@@ -1936,7 +1936,7 @@ impl PlaynoryDesktop {
                             .child(media_stage))
                         .when(self.call_participants_open, |panel| panel.child(participants_panel))))
                 .child(div().flex_none().w_full().flex().items_center().justify_center()
-                    .child(div().flex().items_center().gap_2().p_2()
+                    .child(div().flex().flex_wrap().items_center().gap_2().p_2()
                         .rounded_lg().border_1().border_color(rgb(colors.border))
                         .bg(rgb(0x171A20))
                         .child(call_control(
@@ -2070,7 +2070,7 @@ impl PlaynoryDesktop {
                     ("1080p · 60", "1080p60"),
                     ("4K · 120", "4k120"),
                 ];
-                let mut quality_row = div().flex().items_center().gap_2();
+                let mut quality_row = div().flex().flex_wrap().items_center().gap_2();
                 for (index, (label, quality)) in qualities.iter().enumerate() {
                     let quality_value = (*quality).to_string();
                     quality_row = quality_row.child(
