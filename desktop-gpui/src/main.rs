@@ -1,0 +1,1142 @@
+use gpui::{
+    App, Bounds, Context, Render, Window, WindowBounds, WindowOptions, div, img, prelude::*, px,
+    rgb, size,
+};
+use gpui_platform::application;
+use futures::{FutureExt as _, TryStreamExt as _, future::BoxFuture};
+use futures_lite::io::AsyncReadExt as _;
+use gpui_kit::http_client::{AsyncBody, HttpClient, RedirectPolicy, Request, Response, Url, http::HeaderValue};
+use gpui_kit::base::input::{Input, InputEditorStyle, InputState};
+use playnory_native_core::{
+    auth::SupabaseAuthClient,
+    playnory_auth_session::{ActiveSession, AuthSessionManager, SignUpOutcome},
+    social::{Friendship, SocialProfile, SupabaseSocialClient},
+    supabase_config::SupabaseConfig,
+};
+use std::sync::{Arc, LazyLock};
+
+
+// GPUI no Windows/Linux usa um HttpClient nulo por padrão. Este adaptador
+// fornece HTTP(S) para img(url), sem autenticação, para carregar fotos e banners.
+static PLAYNORY_HTTP_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("Não foi possível iniciar o runtime HTTP da Playnory")
+});
+
+struct PlaynoryHttpClient {
+    follow_redirects: reqwest::Client,
+    no_redirects: reqwest::Client,
+}
+
+impl PlaynoryHttpClient {
+    fn new() -> anyhow::Result<Self> {
+        Ok(Self {
+            follow_redirects: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::default())
+                .build()?,
+            no_redirects: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
+        })
+    }
+}
+
+impl HttpClient for PlaynoryHttpClient {
+    fn user_agent(&self) -> Option<&HeaderValue> { None }
+
+    fn proxy(&self) -> Option<&Url> { None }
+
+    fn send(&self, request: Request<AsyncBody>) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
+        let (head, mut body) = request.into_parts();
+        let client = match head.extensions.get::<RedirectPolicy>() {
+            Some(RedirectPolicy::NoFollow) => self.no_redirects.clone(),
+            _ => self.follow_redirects.clone(),
+        };
+
+        async move {
+            let mut bytes = Vec::new();
+            body.read_to_end(&mut bytes).await?;
+            let request = client
+                .request(head.method, head.uri.to_string())
+                .headers(head.headers)
+                .body(bytes);
+            let response = PLAYNORY_HTTP_RUNTIME.spawn(request.send()).await??;
+
+            let mut builder = Response::builder()
+                .status(response.status())
+                .version(response.version());
+            *builder.headers_mut().expect("cabeçalhos da resposta disponíveis") = response.headers().clone();
+            let response_body = response
+                .bytes_stream()
+                .map_err(std::io::Error::other)
+                .into_async_read();
+            Ok(builder.body(AsyncBody::from_reader(response_body))?)
+        }.boxed()
+    }
+}
+
+// -----------------------------------------------------------------------------
+// PLAYNORY GPUI — MIGRAÇÃO VISUAL V4
+// Baseado no main.rs GPUI fornecido e nos padrões visuais do App.jsx/CSS original.
+// Mantém autenticação e carregamento social existentes; não simula integração
+// de mensagens, chamadas ou armazenamento que ainda não esteja no native-core.
+// -----------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuthMode {
+    SignIn,
+    SignUp,
+}
+
+enum AuthCompletion {
+    SignedIn(ActiveSession),
+    EmailConfirmationRequired,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Friends,
+    SquadIq,
+    SquadBoard,
+    ReplayRoom,
+    Communities,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FriendsTab {
+    Friends,
+    Pending,
+    Add,
+}
+
+#[derive(Clone, Copy)]
+enum HeaderAction {
+    Notifications,
+    Profile,
+    CloseNotifications,
+    CloseProfile,
+    RefreshSocial,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThemePreset {
+    Black,
+    Purple,
+    Blue,
+    Green,
+    Red,
+    Pink,
+    Orange,
+    Cyan,
+    White,
+}
+
+impl ThemePreset {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Black => "Preto minimalista",
+            Self::Purple => "Roxo Playnory",
+            Self::Blue => "Azul",
+            Self::Green => "Verde",
+            Self::Red => "Vermelho",
+            Self::Pink => "Rosa",
+            Self::Orange => "Laranja",
+            Self::Cyan => "Ciano",
+            Self::White => "Branco",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Colors {
+    background: u32,
+    panel: u32,
+    card: u32,
+    hover: u32,
+    active: u32,
+    border: u32,
+    text: u32,
+    muted: u32,
+    accent: u32,
+    accent_text: u32,
+}
+
+impl Colors {
+    fn from_preset(preset: ThemePreset) -> Self {
+        let black = Self {
+            background: 0x0A0B0D,
+            panel: 0x111317,
+            card: 0x171A20,
+            hover: 0x191D24,
+            active: 0x1F232B,
+            border: 0x22262F,
+            text: 0xECEEF2,
+            muted: 0x8B92A0,
+            accent: 0xE6E8EC,
+            accent_text: 0x0A0B0D,
+        };
+
+        match preset {
+            ThemePreset::Black => black,
+            ThemePreset::Purple => Self { accent: 0x7C5CFF, accent_text: 0xFFFFFF, ..black },
+            ThemePreset::Blue => Self { accent: 0x2563EB, accent_text: 0xFFFFFF, ..black },
+            ThemePreset::Green => Self { accent: 0x1F8A5B, accent_text: 0xFFFFFF, ..black },
+            ThemePreset::Red => Self { accent: 0xD93848, accent_text: 0xFFFFFF, ..black },
+            ThemePreset::Pink => Self { accent: 0xE04F9F, accent_text: 0xFFFFFF, ..black },
+            ThemePreset::Orange => Self { accent: 0xE86A17, accent_text: 0xFFFFFF, ..black },
+            ThemePreset::Cyan => Self { accent: 0x0891B2, accent_text: 0xFFFFFF, ..black },
+            ThemePreset::White => Self {
+                background: 0xF4F5F7,
+                panel: 0xFFFFFF,
+                card: 0xEAECF0,
+                hover: 0xE1E4E9,
+                active: 0xDDE1E8,
+                border: 0xD5D9E1,
+                text: 0x171A20,
+                muted: 0x626B7A,
+                accent: 0x181A20,
+                accent_text: 0xFFFFFF,
+            },
+        }
+    }
+}
+
+fn make_auth_input(
+    window: &mut Window,
+    cx: &mut Context<PlaynoryDesktop>,
+    placeholder: &'static str,
+    masked: bool,
+) -> gpui::Entity<InputState> {
+    cx.new(|cx| {
+        let mut state = InputState::new(window, cx)
+            .placeholder(placeholder)
+            .masked(masked);
+        state.set_editor_style(InputEditorStyle {
+            foreground: rgb(0xECEEF2).into(),
+            muted_foreground: rgb(0x8B92A0).into(),
+            selection: rgb(0x3A404D).into(),
+            caret: rgb(0xECEEF2).into(),
+            ..Default::default()
+        });
+        state
+    })
+}
+
+struct PlaynoryDesktop {
+    section: Section,
+    friends_tab: FriendsTab,
+    selected_friend: Option<String>,
+    selected_channel: &'static str,
+    notifications_open: bool,
+    profile_open: bool,
+    assistant_open: bool,
+    appearance_open: bool,
+    theme_preset: ThemePreset,
+
+    email_input: gpui::Entity<InputState>,
+    password_input: gpui::Entity<InputState>,
+    username_input: gpui::Entity<InputState>,
+
+    auth_manager: Option<Arc<AuthSessionManager>>,
+    auth_config_error: Option<String>,
+    auth_session: Option<ActiveSession>,
+    auth_mode: AuthMode,
+    auth_loading: bool,
+    auth_restoring: bool,
+    auth_feedback: Option<String>,
+
+    social_client: Option<Arc<SupabaseSocialClient>>,
+    friends: Vec<SocialProfile>,
+    current_profile: Option<SocialProfile>,
+    pending_requests: Vec<(Friendship, SocialProfile)>,
+    social_loading: bool,
+    social_feedback: Option<String>,
+}
+
+impl PlaynoryDesktop {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let email_input = make_auth_input(window, cx, "Seu e-mail", false);
+        let password_input = make_auth_input(window, cx, "Sua senha", true);
+        let username_input = make_auth_input(window, cx, "Nome de jogador", false);
+
+        let (auth_manager, auth_config_error) =
+            match SupabaseConfig::from_build_environment() {
+                Some(config) => match SupabaseAuthClient::new(config) {
+                    Ok(client) => (Some(Arc::new(AuthSessionManager::new(client))), None),
+                    Err(error) => (None, Some(error.to_string())),
+                },
+                None => (
+                    None,
+                    Some("Configuração pública do Supabase não encontrada. Confira o .env e compile novamente.".to_string()),
+                ),
+            };
+
+        let social_client = SupabaseConfig::from_build_environment()
+            .and_then(|config| SupabaseSocialClient::new(config).ok())
+            .map(Arc::new);
+
+        let mut app = Self {
+            section: Section::Friends,
+            friends_tab: FriendsTab::Friends,
+            selected_friend: None,
+            selected_channel: "geral",
+            notifications_open: false,
+            profile_open: false,
+            assistant_open: false,
+            appearance_open: false,
+            theme_preset: ThemePreset::Black,
+
+            email_input,
+            password_input,
+            username_input,
+
+            auth_manager,
+            auth_config_error,
+            auth_session: None,
+            auth_mode: AuthMode::SignIn,
+            auth_loading: false,
+            auth_restoring: false,
+            auth_feedback: None,
+
+            social_client,
+            friends: Vec::new(),
+            current_profile: None,
+            pending_requests: Vec::new(),
+            social_loading: false,
+            social_feedback: None,
+        };
+
+        // Restaura automaticamente uma sessão salva no cofre seguro do Windows.
+        if let Some(manager) = app.auth_manager.clone() {
+            app.auth_restoring = true;
+            cx.spawn(async move |view, cx| {
+                let result = cx.background_spawn(async move { manager.restore_session() }).await;
+                let _ = view.update(cx, |app, cx| {
+                    app.auth_restoring = false;
+                    match result {
+                        Ok(Some(session)) => {
+                            app.auth_session = Some(session);
+                            app.auth_feedback = None;
+                            app.load_social_data(cx);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            app.auth_feedback = Some(format!("Não foi possível restaurar a sessão: {error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }).detach();
+        }
+
+        app
+    }
+
+    fn load_social_data(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.auth_session.as_ref() else { return; };
+        let Some(user_id) = session.user().map(|user| user.id().to_string()) else {
+            self.social_feedback = Some("Não foi possível identificar sua conta.".to_string());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.social_client.clone() else {
+            self.social_feedback = Some("O serviço social não está configurado.".to_string());
+            cx.notify();
+            return;
+        };
+
+        let token = session.access_token().to_string();
+        self.social_loading = true;
+        self.social_feedback = None;
+        cx.notify();
+
+        cx.spawn(async move |view, cx| {
+            let result = cx.background_spawn(async move {
+                let friendships = client.load_friendships(&token, &user_id)?;
+                let mut user_ids: Vec<String> = friendships.iter()
+                    .filter(|item| item.status == "accepted" ||
+                        (item.status == "pending" && item.addressee_id == user_id))
+                    .map(|item| if item.requester_id == user_id {
+                        item.addressee_id.clone()
+                    } else {
+                        item.requester_id.clone()
+                    })
+                    .collect();
+                user_ids.push(user_id.clone());
+                user_ids.sort();
+                user_ids.dedup();
+
+                let profiles = client.load_profiles(&token, &user_ids)?;
+                let current_profile = profiles.iter()
+                    .find(|profile| profile.id.as_str() == user_id.as_str())
+                    .cloned();
+
+                let friends = friendships.iter()
+                    .filter(|item| item.status == "accepted")
+                    .filter_map(|item| {
+                        let friend_id = if item.requester_id == user_id {
+                            &item.addressee_id
+                        } else {
+                            &item.requester_id
+                        };
+                        profiles.iter().find(|profile| &profile.id == friend_id).cloned()
+                    })
+                    .collect::<Vec<_>>();
+
+                let pending = friendships.iter()
+                    .filter(|item| item.status == "pending" && item.addressee_id == user_id)
+                    .filter_map(|item| {
+                        profiles.iter().find(|profile| profile.id == item.requester_id)
+                            .cloned().map(|profile| ((*item).clone(), profile))
+                    })
+                    .collect::<Vec<_>>();
+
+                Ok::<_, playnory_native_core::social::SocialError>((friends, pending, current_profile))
+            }).await;
+
+            let _ = view.update(cx, |app, cx| {
+                app.social_loading = false;
+                match result {
+                    Ok((friends, pending, current_profile)) => {
+                        app.current_profile = current_profile;
+                        if let Some(selected_id) = app.selected_friend.as_deref() {
+                            if !friends.iter().any(|friend| friend.id == selected_id) {
+                                app.selected_friend = None;
+                            }
+                        }
+                        app.friends = friends;
+                        app.pending_requests = pending;
+                        app.social_feedback = None;
+                    }
+                    Err(error) => {
+                        app.current_profile = None;
+                        app.social_feedback = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn submit_auth(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.auth_loading || self.auth_restoring { return; }
+        let Some(manager) = self.auth_manager.clone() else {
+            self.auth_feedback = self.auth_config_error.clone();
+            cx.notify();
+            return;
+        };
+        let email = self.email_input.read(cx).value().to_string();
+        let password = self.password_input.read(cx).value().to_string();
+        let username = self.username_input.read(cx).value().to_string();
+        let mode = self.auth_mode;
+        self.auth_loading = true;
+        self.auth_feedback = None;
+        cx.notify();
+
+        cx.spawn(async move |view, cx| {
+            let result = cx.background_spawn(async move {
+                match mode {
+                    AuthMode::SignIn => manager.sign_in(&email, &password).map(AuthCompletion::SignedIn),
+                    AuthMode::SignUp => manager.sign_up(&email, &password, &username).map(|outcome| match outcome {
+                        SignUpOutcome::SignedIn(session) => AuthCompletion::SignedIn(session),
+                        SignUpOutcome::EmailConfirmationRequired => AuthCompletion::EmailConfirmationRequired,
+                    }),
+                }
+            }).await;
+
+            let _ = view.update(cx, |app, cx| {
+                app.auth_loading = false;
+                match result {
+                    Ok(AuthCompletion::SignedIn(session)) => {
+                        app.auth_session = Some(session);
+                        app.auth_feedback = None;
+                        app.load_social_data(cx);
+                    }
+                    Ok(AuthCompletion::EmailConfirmationRequired) => {
+                        app.auth_feedback = Some("Conta criada! Confira seu e-mail para confirmar o cadastro antes de entrar.".to_string());
+                    }
+                    Err(error) => app.auth_feedback = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn render_auth_screen(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let colors = Colors::from_preset(ThemePreset::Black);
+        let title = match self.auth_mode {
+            AuthMode::SignIn => "Bem-vindo de volta",
+            AuthMode::SignUp => "Crie sua conta",
+        };
+        let action_label = match self.auth_mode {
+            AuthMode::SignIn => "Entrar na Playnory",
+            AuthMode::SignUp => "Criar minha conta",
+        };
+
+        let mut panel = div().w(px(440.0)).p_5().rounded_lg()
+            .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel))
+            .flex().flex_col().gap_3()
+            .child(brand_mark(colors))
+            .child(div().text_xl().text_color(rgb(colors.text)).child(title))
+            .child(div().text_sm().text_color(rgb(colors.muted))
+                .child("Entre para encontrar sua equipe, conversar e jogar junto."));
+
+        if self.auth_mode == AuthMode::SignUp {
+            panel = panel.child(field_label("Nome de jogador", colors)).child(input_shell(Input::new(&self.username_input), colors));
+        }
+        panel = panel
+            .child(field_label("E-mail", colors)).child(input_shell(Input::new(&self.email_input), colors))
+            .child(field_label("Senha", colors)).child(input_shell(Input::new(&self.password_input), colors));
+
+        if self.auth_restoring {
+            panel = panel.child(div().text_xs().text_color(rgb(colors.muted)).child("Verificando sua sessão salva..."));
+        }
+        if let Some(message) = self.auth_feedback.as_ref().or(self.auth_config_error.as_ref()) {
+            panel = panel.child(feedback_text(message.clone(), colors));
+        }
+
+        panel = panel.child(primary_action(if self.auth_loading { "Conectando..." } else { action_label }, "auth-submit", colors)
+            .on_click(cx.listener(|app, _, window, cx| app.submit_auth(window, cx))));
+        panel = panel.child(text_action(match self.auth_mode {
+            AuthMode::SignIn => "Ainda não tem conta? Criar conta",
+            AuthMode::SignUp => "Já tem uma conta? Entrar",
+        }, "auth-mode-toggle", colors).on_click(cx.listener(|app, _, _, cx| {
+            app.auth_mode = match app.auth_mode { AuthMode::SignIn => AuthMode::SignUp, AuthMode::SignUp => AuthMode::SignIn };
+            app.auth_feedback = None;
+            cx.notify();
+        })));
+
+        div().size_full().flex().items_center().justify_center().bg(rgb(colors.background)).child(panel).into_any_element()
+    }
+
+    fn render_context_panel(&self, colors: Colors, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match self.section {
+            Section::Friends => self.render_friends_panel(colors, cx).into_any_element(),
+            Section::SquadIq => self.render_squad_iq_panel(colors).into_any_element(),
+            Section::SquadBoard => self.render_squad_board_panel(colors).into_any_element(),
+            Section::ReplayRoom => self.render_replay_panel(colors).into_any_element(),
+            Section::Communities => self.render_communities_panel(colors, cx).into_any_element(),
+        }
+    }
+
+    fn render_friends_panel(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div().flex().flex_col().gap_2();
+        match self.friends_tab {
+            FriendsTab::Friends => {
+                if self.social_loading {
+                    list = list.child(info_card("Carregando amigos", "Sincronizando suas conexões.", colors));
+                } else if let Some(error) = self.social_feedback.as_ref() {
+                    list = list.child(feedback_card(error.clone(), colors));
+                } else if self.friends.is_empty() {
+                    list = list.child(info_card("Você ainda não tem amigos", "Quando aceitar ou receber uma solicitação, os perfis aparecerão aqui.", colors));
+                } else {
+                    for friend in &self.friends {
+                        list = list.child(friend_row(
+                            friend.id.clone(), friend.username.clone(), friend.avatar_url.clone(),
+                            self.selected_friend.as_deref() == Some(friend.id.as_str()), colors, cx,
+                        ));
+                    }
+                }
+            }
+            FriendsTab::Pending => {
+                if self.social_loading {
+                    list = list.child(info_card("Carregando solicitações", "Verificando pedidos recebidos.", colors));
+                } else if self.pending_requests.is_empty() {
+                    list = list.child(info_card("Nenhum pedido pendente", "Quando alguém enviar uma solicitação, ela aparecerá aqui.", colors));
+                } else {
+                    for (request, profile) in &self.pending_requests {
+                        list = list.child(pending_friend_card(request, profile, colors));
+                    }
+                }
+            }
+            FriendsTab::Add => {
+                list = list.child(info_card("Encontrar jogadores", "A busca por nome de jogador está prevista no serviço social. A tela não envia pedidos fictícios.", colors));
+            }
+        }
+
+        div().w(px(292.0)).flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
+            .child(section_heading("Amigos & PV", "Suas conexões e conversas", colors))
+            .child(div().flex().gap_1()
+                .child(friends_tab_button("Amigos", FriendsTab::Friends, self.friends_tab, colors, cx))
+                .child(friends_tab_button("Pendentes", FriendsTab::Pending, self.friends_tab, colors, cx))
+                .child(friends_tab_button("Adicionar", FriendsTab::Add, self.friends_tab, colors, cx)))
+            .child(small_label(match self.friends_tab {
+                FriendsTab::Friends => "CONVERSAS E AMIGOS",
+                FriendsTab::Pending => "PEDIDOS DE AMIZADE",
+                FriendsTab::Add => "ENCONTRAR JOGADORES",
+            }, colors))
+            .child(list)
+            .child(div().flex_1())
+            .child(div().flex().items_center().justify_between()
+                .child(div().text_xs().text_color(rgb(colors.muted)).child(format!("{} amigos", self.friends.len())))
+                .child(text_action("Atualizar", "refresh-social", colors).on_click(cx.listener(|this, _, _, cx| this.load_social_data(cx)))))
+    }
+
+    fn render_squad_iq_panel(&self, colors: Colors) -> impl IntoElement {
+        div().w(px(292.0)).flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
+            .child(section_heading("Squad IQ", "Descoberta de equipe", colors))
+            .child(small_label("PREFERÊNCIAS DE JOGO", colors))
+            .child(info_card("Jogo", "Preferências de jogo serão conectadas ao perfil Squad IQ.", colors))
+            .child(info_card("Estilo", "Casual, competitivo ou ambos.", colors))
+            .child(info_card("Experiência", "Nível de habilidade e função preferida.", colors))
+            .child(info_card("Comunicação", "Disponibilidade para conversar por voz.", colors))
+            .child(div().flex_1())
+            .child(info_card("Compatibilidade", "A descoberta de jogadores depende da tabela squad_preferences e do serviço de compatibilidade.", colors))
+    }
+
+    fn render_squad_board_panel(&self, colors: Colors) -> impl IntoElement {
+        div().w(px(292.0)).flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
+            .child(section_heading("Squad Board", "Preparação da equipe", colors))
+            .child(small_label("PLANO DA PARTIDA", colors))
+            .child(info_card("Operação", "Organize o objetivo e a estratégia da equipe.", colors))
+            .child(info_card("Jogo e mapa", "O mapa correto depende do jogo selecionado.", colors))
+            .child(info_card("Participantes", "Funções e prontidão dos integrantes.", colors))
+            .child(div().flex_1())
+            .child(info_card("Quadro tático", "A versão web salva esse quadro localmente. A persistência GPUI será portada para o núcleo nativo.", colors))
+    }
+
+    fn render_replay_panel(&self, colors: Colors) -> impl IntoElement {
+        div().w(px(292.0)).flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
+            .child(section_heading("Replay Room", "Análise de partidas", colors))
+            .child(small_label("SESSÃO ATUAL", colors))
+            .child(info_card("Gravação", "Selecione um vídeo local para revisar a partida.", colors))
+            .child(info_card("Marcadores", "Destaques, decisões e momentos importantes.", colors))
+            .child(div().flex_1())
+            .child(info_card("Arquivos locais", "O seletor de arquivos e o player de vídeo exigem integração nativa adicional.", colors))
+    }
+
+    fn render_communities_panel(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(292.0)).flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
+            .child(section_heading("Comunidades", "Canais e espaços compartilhados", colors))
+            .child(small_label("COMUNIDADE", colors))
+            .child(info_card("Comunidades da conta", "A lista real de servidores será conectada ao serviço de comunidades.", colors))
+            .child(small_label("CANAIS DE TEXTO", colors))
+            .child(channel_button("# geral", "geral", self.selected_channel, colors, cx))
+            .child(channel_button("# novidades", "novidades", self.selected_channel, colors, cx))
+            .child(channel_button("# fórum", "forum", self.selected_channel, colors, cx))
+            .child(small_label("CANAIS DE VOZ", colors))
+            .child(info_card("Salas de voz", "Os canais de voz aparecem quando os servidores e canais forem carregados.", colors))
+            .child(div().flex_1())
+            .child(info_card("Cargos e permissões", "A interface web inclui cargos personalizados, permissões, fóruns e enquetes. Essas APIs ainda precisam ser portadas para Rust.", colors))
+    }
+
+    fn render_main_content(&self, colors: Colors) -> gpui::AnyElement {
+        match self.section {
+            Section::Friends => self.render_friends_content(colors).into_any_element(),
+            Section::SquadIq => self.render_squad_iq_content(colors).into_any_element(),
+            Section::SquadBoard => self.render_squad_board_content(colors).into_any_element(),
+            Section::ReplayRoom => self.render_replay_content(colors).into_any_element(),
+            Section::Communities => self.render_communities_content(colors).into_any_element(),
+        }
+    }
+
+    fn render_friends_content(&self, colors: Colors) -> impl IntoElement {
+        let selected_profile = self.selected_friend.as_deref().and_then(|selected_id| {
+            self.friends
+                .iter()
+                .find(|friend| friend.id.as_str() == selected_id)
+        });
+
+        let conversation = match selected_profile {
+            Some(friend) => div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_5()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(avatar_element(
+                            friend.avatar_url.as_deref(),
+                            &friend.username,
+                            52.0,
+                            colors,
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .text_color(rgb(colors.text))
+                                        .child(format!("Conversa com {}", friend.username)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(colors.muted))
+                                        .child("Amigo da sua lista"),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_lg()
+                                .text_color(rgb(colors.text))
+                                .child("Suas conversas começam aqui"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(colors.muted))
+                                .child("A integração de mensagens privadas e tempo real ainda precisa ser portada para o serviço nativo."),
+                        ),
+                )
+                .into_any_element(),
+            None => div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .p_5()
+                .child(
+                    div()
+                        .w(px(64.0))
+                        .h(px(64.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_lg()
+                        .bg(rgb(colors.card))
+                        .text_lg()
+                        .text_color(rgb(colors.accent))
+                        .child("PV"),
+                )
+                .child(
+                    div()
+                        .text_xl()
+                        .text_color(rgb(colors.text))
+                        .child("Suas conversas começam aqui"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(colors.muted))
+                        .child("Escolha um amigo no painel ao lado para abrir uma conversa."),
+                )
+                .into_any_element(),
+        };
+
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .bg(rgb(colors.background))
+            .child(page_header(
+                "Amigos & PV",
+                "Converse e mantenha contato com seus amigos.",
+                colors,
+            ))
+            .child(conversation)
+            .child(
+                div()
+                    .flex_none()
+                    .p_3()
+                    .bg(rgb(colors.panel))
+                    .child(info_card(
+                        "Mensagens privadas",
+                        "O envio, os anexos, emojis e a sincronização em tempo real serão ligados ao Supabase na etapa de serviço social.",
+                        colors,
+                    )),
+            )
+    }
+
+    fn render_squad_iq_content(&self, colors: Colors) -> impl IntoElement {
+        div().flex_1().flex().flex_col().bg(rgb(colors.background))
+            .child(page_header("Playnory Squad IQ", "Encontre jogadores que combinam com seu jeito de jogar.", colors))
+            .child(div().flex_1().flex().flex_col().gap_3().p_5()
+                .child(info_card("Seu perfil de jogo", "Configure jogos favoritos, estilo, experiência, função e disponibilidade para voz.", colors))
+                .child(info_card("Jogadores compatíveis", "O App.jsx calcula compatibilidade usando as preferências compartilhadas.", colors))
+                .child(info_card("Descoberta de equipe", "A migração vai manter filtros, preferências e resultados reais, sem inserir jogadores fictícios.", colors)))
+    }
+
+    fn render_squad_board_content(&self, colors: Colors) -> impl IntoElement {
+        div().flex_1().flex().flex_col().bg(rgb(colors.background))
+            .child(page_header("Playnory Squad Board", "Planeje a partida e organize sua equipe.", colors))
+            .child(div().flex_1().flex().flex_col().gap_3().p_5()
+                .child(info_card("Operação da equipe", "Defina o jogo, o objetivo e o plano da partida.", colors))
+                .child(div().flex().gap_3()
+                    .child(div().flex_1().child(info_card("Jogadores e funções", "Participantes, funções e prontidão.", colors)))
+                    .child(div().flex_1().child(info_card("Mapa tático", "Mapa, marcações e pontos estratégicos.", colors))))
+                .child(div().flex().gap_3()
+                    .child(div().flex_1().child(info_card("Estratégia", "Anotações e plano de execução.", colors)))
+                    .child(div().flex_1().child(info_card("Checklist", "Objetivos e tarefas antes da partida.", colors)))))
+    }
+
+    fn render_replay_content(&self, colors: Colors) -> impl IntoElement {
+        div().flex_1().flex().flex_col().bg(rgb(colors.background))
+            .child(page_header("Playnory Replay Room", "Revise jogadas, registre momentos e prepare a próxima partida.", colors))
+            .child(div().flex_1().flex().flex_col().gap_3().p_5()
+                .child(div().flex_1().w_full().flex().items_center().justify_center().rounded_lg().border_1().border_color(rgb(colors.border)).bg(rgb(colors.card))
+                    .child(div().text_lg().text_color(rgb(colors.muted)).child("Área de reprodução de vídeo")))
+                .child(info_card("Timeline e marcações", "Os marcadores de momentos importantes serão exibidos nesta área.", colors))
+                .child(info_card("Anotações da partida", "Registre boas jogadas, decisões e pontos de melhoria.", colors)))
+    }
+
+    fn render_communities_content(&self, colors: Colors) -> impl IntoElement {
+        div().flex_1().flex().flex_col().bg(rgb(colors.background))
+            .child(page_header("Comunidade", format!("Canal #{}", self.selected_channel), colors))
+            .child(div().flex_1().flex().flex_col().gap_3().p_5()
+                .child(info_card("Mensagens do canal", "A lista de mensagens será exibida aqui quando o serviço de comunidades estiver conectado.", colors))
+                .child(info_card("Fóruns e enquetes", "A versão web inclui publicações, respostas, votações e filtros. Essas operações ainda precisam da camada Rust.", colors)))
+            .child(div().flex_none().p_3().bg(rgb(colors.panel)).child(info_card("Composição de mensagem", "O envio de mensagens será conectado ao Supabase na etapa de integração.", colors)))
+    }
+}
+
+impl Render for PlaynoryDesktop {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.auth_session.is_none() {
+            return self.render_auth_screen(cx).into_any_element();
+        }
+
+        let colors = Colors::from_preset(self.theme_preset);
+        let profile_name = self.current_profile.as_ref()
+            .map(|profile| profile.username.clone())
+            .unwrap_or_else(|| "Perfil".to_string());
+        let profile_avatar = self.current_profile.as_ref().and_then(|profile| profile.avatar_url.clone());
+        let profile_status = self.current_profile.as_ref().and_then(|profile| profile.status_text.clone())
+            .filter(|value| !value.trim().is_empty());
+        let favorite_game = self.current_profile.as_ref().and_then(|profile| profile.favorite_game.clone())
+            .filter(|value| !value.trim().is_empty());
+        let account_id = self.auth_session.as_ref()
+            .and_then(|session| session.user().map(|user| user.id().to_string()))
+            .unwrap_or_else(|| "Não disponível".to_string());
+        let account_email = "Conta autenticada".to_string();
+
+        let dock = div().h(px(76.0)).flex_none().flex().items_center().justify_center().gap_2().px_3().bg(rgb(colors.background))
+            .child(dock_button("Amigos & PV", Section::Friends, self.section, "dock-friends", colors, cx))
+            .child(dock_button("Squad IQ", Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
+            .child(dock_button("Squad Board", Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
+            .child(dock_button("Replay Room", Section::ReplayRoom, self.section, "dock-replay", colors, cx))
+            .child(div().w(px(1.0)).h(px(30.0)).bg(rgb(colors.border)))
+            .child(dock_button("Comunidades", Section::Communities, self.section, "dock-communities", colors, cx));
+
+        let mut root = div().size_full().flex().flex_col().bg(rgb(colors.background)).text_color(rgb(colors.text))
+            .child(div().h(px(72.0)).flex_none().flex().items_center().gap_4().px_5().bg(rgb(colors.panel))
+                .child(div().flex().items_center().gap_3()
+                    .child(brand_mark(colors))
+                    .child(div().flex().flex_col().gap_0()
+                        .child(div().text_lg().text_color(rgb(colors.text)).child("PLAYNORY"))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child("Jogue junto. Fique conectado."))))
+                .child(div().flex_1())
+                .child(div().flex().items_center().gap_2()
+                    .child(header_action_button("Notificações", "header-notifications", HeaderAction::Notifications, colors, cx))
+                    .child(profile_header_button(&profile_name, profile_avatar.as_deref(), colors, cx))))
+            .child(div().flex_1().flex().gap_3().p_3()
+                .child(self.render_context_panel(colors, cx))
+                .child(self.render_main_content(colors)))
+            .child(dock);
+
+        if self.assistant_open {
+            root = root.child(div().absolute().bottom(px(92.0)).right(px(20.0)).w(px(330.0)).p_4().rounded_lg()
+                .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel)).flex().flex_col().gap_2()
+                .child(div().text_lg().text_color(rgb(colors.text)).child("Assistente Pessoal Gamer"))
+                .child(info_card("Assistente da Playnory", "O App.jsx usa a função playnory-assistant. A chamada da função e o histórico de conversa ainda serão ligados ao núcleo Rust.", colors))
+                .child(header_action_button("Fechar", "assistant-close", HeaderAction::CloseProfile, colors, cx)));
+        }
+
+        root = root.child(div().id("playnory-assistant-toggle").absolute().bottom(px(92.0)).right(px(20.0))
+            .px_3().py_2().rounded_md().border_1().border_color(rgb(colors.border))
+            .bg(rgb(colors.card)).hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
+            .text_sm().text_color(rgb(colors.text))
+            .child(if self.assistant_open { "Assistente aberto" } else { "Assistente Gamer" })
+            .on_click(cx.listener(|this, _, _, cx| { this.assistant_open = !this.assistant_open; cx.notify(); })));
+
+        if self.notifications_open {
+            root = root.child(div().absolute().top(px(78.0)).right(px(142.0)).w(px(310.0)).p_4().rounded_lg()
+                .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel)).flex().flex_col().gap_2()
+                .child(div().text_lg().text_color(rgb(colors.text)).child("Notificações"))
+                .child(info_card("Central de notificações", "O App.jsx carrega user_notifications e notification_preferences em tempo real. Essa camada ainda precisa ser portada.", colors))
+                .child(header_action_button("Fechar", "close-notifications", HeaderAction::CloseNotifications, colors, cx)));
+        }
+
+        if self.profile_open {
+            let mut profile_card = div().absolute().top(px(78.0)).right(px(18.0)).w(px(350.0)).p_4().rounded_lg()
+                .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel)).flex().flex_col().gap_3()
+                .child(div().flex().items_center().justify_between()
+                    .child(div().flex().flex_col().gap_1()
+                        .child(div().text_lg().text_color(rgb(colors.text)).child("Seu perfil"))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child("Identidade da sua conta Playnory")))
+                    .child(header_action_button("Fechar", "close-profile", HeaderAction::CloseProfile, colors, cx)))
+                .child(div().flex().items_center().gap_3().p_3().rounded_lg().bg(rgb(colors.card)).border_1().border_color(rgb(colors.border))
+                    .child(avatar_element(profile_avatar.as_deref(), &profile_name, 68.0, colors))
+                    .child(div().flex_1().flex().flex_col().gap_1()
+                        .child(div().text_sm().text_color(rgb(colors.text)).child(profile_name.clone()))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child(if self.social_loading { "Carregando dados do perfil..." } else if self.current_profile.is_some() { "Perfil carregado do Supabase" } else { "Perfil ainda não carregado" }))))
+                .child(profile_detail_row("Estado", profile_status.as_deref().unwrap_or("Nenhum estado definido"), colors))
+                .child(profile_detail_row("Jogo favorito", favorite_game.as_deref().unwrap_or("Não informado"), colors))
+                .child(profile_detail_row("E-mail", &account_email, colors))
+                .child(profile_detail_row("ID da conta", &account_id, colors))
+                .child(div().flex().items_center().justify_between()
+                    .child(div().text_sm().text_color(rgb(colors.text)).child("Aparência"))
+                    .child(text_action(if self.appearance_open { "Ocultar temas" } else { "Personalizar" }, "appearance-toggle", colors)
+                        .on_click(cx.listener(|this, _, _, cx| { this.appearance_open = !this.appearance_open; cx.notify(); }))))
+                .child(info_card("Foto do perfil", "O URL avatar_url é recuperado pelo serviço social. O GPUI nativo precisa de um cliente HTTP instalado para baixar imagens remotas.", colors));
+
+            if self.appearance_open {
+                profile_card = profile_card.child(div().flex().flex_col().gap_2()
+                    .child(small_label("TEMAS DISPONÍVEIS", colors))
+                    .child(theme_button("Preto minimalista", ThemePreset::Black, self.theme_preset, colors, cx))
+                    .child(theme_button("Roxo Playnory", ThemePreset::Purple, self.theme_preset, colors, cx))
+                    .child(theme_button("Azul", ThemePreset::Blue, self.theme_preset, colors, cx))
+                    .child(theme_button("Verde", ThemePreset::Green, self.theme_preset, colors, cx))
+                    .child(theme_button("Vermelho", ThemePreset::Red, self.theme_preset, colors, cx))
+                    .child(theme_button("Rosa", ThemePreset::Pink, self.theme_preset, colors, cx))
+                    .child(theme_button("Laranja", ThemePreset::Orange, self.theme_preset, colors, cx))
+                    .child(theme_button("Ciano", ThemePreset::Cyan, self.theme_preset, colors, cx))
+                    .child(theme_button("Branco", ThemePreset::White, self.theme_preset, colors, cx)));
+            }
+            root = root.child(profile_card);
+        }
+
+        root.into_any_element()
+    }
+}
+
+// -----------------------------------------------------------------------------
+// COMPONENTES VISUAIS — tradução dos tokens dos CSS para GPUI
+// -----------------------------------------------------------------------------
+
+fn brand_mark(colors: Colors) -> impl IntoElement {
+    div().w(px(42.0)).h(px(42.0)).flex().items_center().justify_center().rounded_lg()
+        .bg(rgb(colors.accent)).text_color(rgb(colors.accent_text)).text_lg().child("P")
+}
+
+fn field_label(label: &'static str, colors: Colors) -> impl IntoElement {
+    div().text_xs().text_color(rgb(colors.muted)).child(label)
+}
+
+fn input_shell(input: impl IntoElement, colors: Colors) -> impl IntoElement {
+    div().w_full().h(px(46.0)).px_3().flex().items_center().rounded_md()
+        .border_1().border_color(rgb(colors.border)).bg(rgb(colors.card)).child(input)
+}
+
+fn primary_action(label: &'static str, id: &'static str, colors: Colors) -> gpui::Stateful<gpui::Div> {
+    div().id(id).w_full().h(px(44.0)).flex().items_center().justify_center().rounded_md()
+        .bg(rgb(colors.accent)).text_color(rgb(colors.accent_text)).cursor_pointer()
+        .hover(|style| style.bg(rgb(colors.hover))).child(label)
+}
+
+fn text_action(label: &'static str, id: &'static str, colors: Colors) -> gpui::Stateful<gpui::Div> {
+    div().id(id).px_2().py_1().rounded_md().text_xs().text_color(rgb(colors.accent))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer().child(label)
+}
+
+fn feedback_text(message: String, colors: Colors) -> impl IntoElement {
+    div().w_full().p_3().rounded_md().bg(rgb(colors.card)).border_1().border_color(rgb(0x75413D))
+        .text_xs().text_color(rgb(0xFFB9A8)).child(message)
+}
+
+fn feedback_card(message: String, colors: Colors) -> impl IntoElement {
+    div().w_full().p_3().rounded_lg().bg(rgb(colors.card)).border_1().border_color(rgb(0x75413D))
+        .text_xs().text_color(rgb(0xFFB9A8)).child(message)
+}
+
+fn section_heading(title: &'static str, subtitle: &'static str, colors: Colors) -> impl IntoElement {
+    div().flex().flex_col().gap_1()
+        .child(div().text_lg().text_color(rgb(colors.text)).child(title))
+        .child(div().text_xs().text_color(rgb(colors.muted)).child(subtitle))
+}
+
+fn page_header(title: &'static str, subtitle: impl Into<String>, colors: Colors) -> impl IntoElement {
+    div().h(px(76.0)).flex_none().flex().flex_col().justify_center().gap_1().px_5().bg(rgb(colors.panel))
+        .child(div().text_lg().text_color(rgb(colors.text)).child(title))
+        .child(div().text_xs().text_color(rgb(colors.muted)).child(subtitle.into()))
+}
+
+fn small_label(label: &'static str, colors: Colors) -> impl IntoElement {
+    div().px_2().py_1().text_xs().text_color(rgb(colors.muted)).child(label)
+}
+
+fn info_card(title: &'static str, body: &'static str, colors: Colors) -> impl IntoElement {
+    div().w_full().p_3().rounded_lg().border_1().border_color(rgb(colors.border)).bg(rgb(colors.card))
+        .flex().flex_col().gap_2()
+        .child(div().text_sm().text_color(rgb(colors.text)).child(title))
+        .child(div().text_xs().text_color(rgb(colors.muted)).child(body))
+}
+
+fn profile_detail_row(label: &'static str, value: &str, colors: Colors) -> impl IntoElement {
+    div().w_full().p_3().rounded_md().bg(rgb(colors.card)).border_1().border_color(rgb(colors.border))
+        .flex().flex_col().gap_1()
+        .child(div().text_xs().text_color(rgb(colors.muted)).child(label))
+        .child(div().text_sm().text_color(rgb(colors.text)).child(value.to_string()))
+}
+
+fn avatar_element(url: Option<&str>, name: &str, dimension: f32, colors: Colors) -> gpui::AnyElement {
+    let safe_url = url.filter(|value| value.starts_with("https://") || value.starts_with("http://"));
+    if let Some(source) = safe_url {
+        let fallback_name = name.to_string();
+        let loading_name = fallback_name.clone();
+        img(source.to_string())
+            .id(format!("profile-avatar-{name}"))
+            .w(px(dimension))
+            .h(px(dimension))
+            .rounded_full()
+            .with_loading(move || avatar_initial(&loading_name, dimension, colors).into_any_element())
+            .with_fallback(move || avatar_initial(&fallback_name, dimension, colors).into_any_element())
+            .into_any_element()
+    } else {
+        avatar_initial(name, dimension, colors).into_any_element()
+    }
+}
+
+fn avatar_initial(name: &str, dimension: f32, colors: Colors) -> impl IntoElement {
+    let initial = name.trim().chars().next().map(|value| value.to_uppercase().to_string()).unwrap_or_else(|| "P".to_string());
+    div().w(px(dimension)).h(px(dimension)).flex().items_center().justify_center().rounded_full()
+        .bg(rgb(colors.active)).border_1().border_color(rgb(colors.border))
+        .text_color(rgb(colors.text)).text_lg().child(initial)
+}
+
+fn profile_header_button(name: &str, avatar_url: Option<&str>, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
+    let short_name = name.to_string();
+    let avatar = avatar_element(avatar_url, name, 34.0, colors);
+    div().id("header-profile").px_2().py_2().rounded_md().bg(rgb(colors.card))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer().flex().items_center().gap_2()
+        .child(avatar)
+        .child(div().text_sm().text_color(rgb(colors.text)).child(short_name))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.profile_open = !this.profile_open;
+            this.notifications_open = false;
+            cx.notify();
+        }))
+}
+
+fn theme_button(label: &'static str, target: ThemePreset, active: ThemePreset, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
+    div().id(match target {
+        ThemePreset::Black => "theme-black",
+        ThemePreset::Purple => "theme-purple",
+        ThemePreset::Blue => "theme-blue",
+        ThemePreset::Green => "theme-green",
+        ThemePreset::Red => "theme-red",
+        ThemePreset::Pink => "theme-pink",
+        ThemePreset::Orange => "theme-orange",
+        ThemePreset::Cyan => "theme-cyan",
+        ThemePreset::White => "theme-white",
+    }).w_full().px_3().py_2().rounded_md().border_1()
+        .border_color(rgb(if active == target { colors.accent } else { colors.border }))
+        .bg(rgb(if active == target { colors.active } else { colors.card }))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
+        .text_sm().text_color(rgb(colors.text)).child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.theme_preset = target;
+            cx.notify();
+        }))
+}
+
+fn friends_tab_button(label: &'static str, target: FriendsTab, active_tab: FriendsTab, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
+    div().id(match target {
+        FriendsTab::Friends => "friends-tab-all",
+        FriendsTab::Pending => "friends-tab-pending",
+        FriendsTab::Add => "friends-tab-add",
+    }).flex_1().px_2().py_2().rounded_md()
+        .bg(rgb(if target == active_tab { colors.active } else { colors.card }))
+        .border_1().border_color(rgb(if target == active_tab { colors.accent } else { colors.border }))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer().text_xs()
+        .text_color(rgb(colors.text)).child(label)
+        .on_click(cx.listener(move |this, _, _, cx| { this.friends_tab = target; cx.notify(); }))
+}
+
+fn friend_row(id: String, name: String, avatar_url: Option<String>, selected: bool, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement + 'static {
+    let row_id = format!("friend-row-{id}");
+    let friend_id = id;
+    let avatar = avatar_element(avatar_url.as_deref(), &name, 38.0, colors);
+    div().id(row_id).w_full().px_3().py_2().rounded_md().border_1()
+        .border_color(rgb(if selected { colors.accent } else { colors.border }))
+        .bg(rgb(if selected { colors.active } else { colors.card }))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
+        .flex().items_center().gap_3()
+        .child(avatar)
+        .child(div().flex_1().flex().flex_col().gap_1()
+            .child(div().text_sm().text_color(rgb(colors.text)).child(name))
+            .child(div().text_xs().text_color(rgb(colors.muted)).child("Amigo")))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.selected_friend = Some(friend_id.clone());
+            cx.notify();
+        }))
+}
+
+fn pending_friend_card(_request: &Friendship, profile: &SocialProfile, colors: Colors) -> impl IntoElement {
+    div().w_full().p_3().rounded_lg().border_1().border_color(rgb(colors.border)).bg(rgb(colors.card))
+        .flex().items_center().gap_3()
+        .child(avatar_element(profile.avatar_url.as_deref(), &profile.username, 40.0, colors))
+        .child(div().flex_1().flex().flex_col().gap_1()
+            .child(div().text_sm().text_color(rgb(colors.text)).child(profile.username.clone()))
+            .child(div().text_xs().text_color(rgb(colors.muted)).child("Solicitação recebida")))
+}
+
+fn channel_button(label: &'static str, channel: &'static str, selected_channel: &'static str, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
+    div().id(match channel {
+        "geral" => "community-channel-general",
+        "novidades" => "community-channel-news",
+        _ => "community-channel-forum",
+    }).w_full().px_3().py_2().rounded_md()
+        .bg(rgb(if channel == selected_channel { colors.active } else { colors.panel }))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer().text_sm()
+        .text_color(rgb(if channel == selected_channel { colors.text } else { colors.muted }))
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| { this.selected_channel = channel; cx.notify(); }))
+}
+
+fn dock_button(label: &'static str, target: Section, active_section: Section, id: &'static str, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
+    div().id(id).px_3().py_2().rounded_md().border_1()
+        .border_color(rgb(if target == active_section { colors.accent } else { colors.border }))
+        .bg(rgb(if target == active_section { colors.active } else { colors.panel }))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer().text_sm()
+        .text_color(rgb(if target == active_section { colors.text } else { colors.muted }))
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.section = target;
+            this.notifications_open = false;
+            this.profile_open = false;
+            cx.notify();
+        }))
+}
+
+fn header_action_button(label: &'static str, id: &'static str, action: HeaderAction, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
+    div().id(id).px_3().py_2().rounded_md().bg(rgb(colors.card))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer().text_sm()
+        .text_color(rgb(colors.text)).child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            match action {
+                HeaderAction::Notifications => { this.notifications_open = !this.notifications_open; this.profile_open = false; }
+                HeaderAction::Profile => { this.profile_open = !this.profile_open; this.notifications_open = false; }
+                HeaderAction::CloseNotifications => this.notifications_open = false,
+                HeaderAction::CloseProfile => this.profile_open = false,
+                HeaderAction::RefreshSocial => this.load_social_data(cx),
+            }
+            cx.notify();
+        }))
+}
+
+fn main() {
+    let _native_core_version = playnory_native_core::CORE_VERSION;
+    application().run(|cx: &mut App| {
+        gpui_kit::init(cx);
+        let http_client = PlaynoryHttpClient::new().expect("Não foi possível configurar HTTP para as imagens da Playnory");
+        cx.set_http_client(Arc::new(http_client));
+        let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+        cx.open_window(
+            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            |window, cx| cx.new(|cx| PlaynoryDesktop::new(window, cx)),
+        ).detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
