@@ -35,4 +35,5 @@ jobs:
           deno-version: v2.x
 
       - name: Type-check Edge Function
-        run: deno check supabase/functions/livekit-token/index.ts
+        working-directory: supabase
+        run: deno check functions/livekit-token/index.ts
