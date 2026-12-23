@@ -255,6 +255,7 @@ struct PlaynoryDesktop {
     call_participants_open: bool,
     call_hand_raised: bool,
     call_grid_mode: bool,
+    call_chat_open: bool,
     call_camera_enabled: bool,
     call_screen_share_enabled: bool,
     call_share_options_open: bool,
@@ -363,6 +364,7 @@ impl PlaynoryDesktop {
             call_participants_open: true,
             call_hand_raised: false,
             call_grid_mode: false,
+            call_chat_open: false,
             call_camera_enabled: false,
             call_screen_share_enabled: false,
             call_share_options_open: false,
@@ -1046,7 +1048,9 @@ impl PlaynoryDesktop {
         };
         if self.community_channels.iter()
             .find(|channel| channel.id == channel_id)
-            .and_then(|channel| channel.channel_type.as_deref()) == Some("voice") {
+            .and_then(|channel| channel.channel_type.as_deref()) == Some("voice")
+            && !self.call_chat_open
+        {
             return;
         }
         let Some(session) = self.auth_session.as_ref() else { return; };
@@ -1627,6 +1631,131 @@ impl PlaynoryDesktop {
                 .child(info_card("Anotações da partida", "Registre boas jogadas, decisões e pontos de melhoria.", colors)))
     }
 
+    fn render_call_chat_content(
+        &self,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut chat = div().flex_1().min_h(px(0.0)).overflow_hidden()
+            .flex().flex_col().gap_3();
+
+        if self.channel_messages_loading {
+            chat = chat.child(info_card(
+                "Carregando chat da call",
+                "Buscando as mensagens deste canal de voz.",
+                colors,
+            ));
+        } else if let Some(error) = self.channel_messages_feedback.as_ref() {
+            chat = chat.child(feedback_card(error.clone(), colors));
+        } else if self.channel_messages.is_empty() {
+            chat = chat.child(div().flex_1().flex().flex_col().items_center().justify_center().gap_2()
+                .child(div().w(px(54.0)).h(px(54.0)).rounded_full()
+                    .bg(rgb(colors.card)).border_1().border_color(rgb(colors.border))
+                    .flex().items_center().justify_center()
+                    .text_xl().text_color(rgb(colors.muted)).child("✦"))
+                .child(div().text_lg().text_color(rgb(colors.text)).child("Conversa da call"))
+                .child(div().text_sm().text_color(rgb(colors.muted))
+                    .child("Compartilhe mensagens e links com quem está na chamada.")));
+        } else {
+            let mut messages = div().id("call-chat-message-history")
+                .flex_1().min_h(px(0.0)).overflow_y_scrollbar()
+                .flex().flex_col().gap_3().p_2();
+            for message in &self.channel_messages {
+                let username = message.profile.as_ref()
+                    .map(|profile| profile.username.clone())
+                    .unwrap_or_else(|| "Jogador".to_string());
+                let avatar_url = message.profile.as_ref().and_then(|profile| profile.avatar_url.as_deref());
+                let timestamp = message.created_at.as_deref()
+                    .and_then(|value| value.split('T').nth(1))
+                    .map(|value| value.chars().take(5).collect::<String>())
+                    .unwrap_or_default();
+                let mut message_body = div().flex().flex_col().gap_1().flex_1()
+                    .child(div().flex().items_center().gap_2()
+                        .child(div().text_sm().text_color(rgb(colors.text)).child(username.clone()))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child(timestamp)));
+                if !message.display_text.trim().is_empty() {
+                    message_body = message_body.child(
+                        div().text_sm().text_color(rgb(colors.text)).child(message.display_text.clone())
+                    );
+                }
+                if let Some(attachment) = message.attachment.as_ref() {
+                    let mime = attachment.mime_type.as_deref().unwrap_or("");
+                    if mime.starts_with("image/") {
+                        if let Some(url) = message.media_url.as_ref() {
+                            message_body = message_body.child(
+                                img(url.clone())
+                                    .id(format!("call-chat-media-{}", message.id))
+                                    .w(px(360.0)).h(px(260.0)).rounded_md()
+                            );
+                        } else {
+                            message_body = message_body.child(div().text_xs().text_color(rgb(colors.muted))
+                                .child("Anexo indisponível."));
+                        }
+                    } else {
+                        message_body = message_body.child(
+                            div().px_3().py_2().rounded_md().bg(rgb(colors.card))
+                                .border_1().border_color(rgb(colors.border))
+                                .text_xs().text_color(rgb(colors.muted))
+                                .child(format!("Arquivo anexado: {}", attachment.name.as_deref().unwrap_or("Arquivo")))
+                        );
+                    }
+                }
+                messages = messages.child(div().w_full().flex().items_start().gap_3()
+                    .child(avatar_element(avatar_url, &username, 36.0, colors))
+                    .child(message_body));
+            }
+            chat = chat.child(messages);
+        }
+
+        if self.emoji_picker_open {
+            let mut picker = div().w_full().flex().flex_wrap().gap_1().p_2()
+                .border_1().border_color(rgb(colors.border)).rounded_md().bg(rgb(colors.card));
+            for (index, emoji) in CHAT_EMOJIS.iter().enumerate() {
+                let emoji_value = *emoji;
+                picker = picker.child(
+                    div().id(format!("call-chat-emoji-{index}")).w(px(32.0)).h(px(32.0))
+                        .flex().items_center().justify_center().rounded_md().cursor_pointer()
+                        .hover(|style| style.bg(rgb(colors.hover)))
+                        .text_lg().child(emoji_value)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.append_chat_emoji(emoji_value, window, cx);
+                        }))
+                );
+            }
+            chat = chat.child(picker);
+        }
+
+        let composer = div().w_full().flex().items_center().gap_2().p_3()
+            .border_1().border_color(rgb(colors.border)).rounded_lg().bg(rgb(colors.panel))
+            .child(div().id("call-chat-attach").w(px(40.0)).h(px(42.0))
+                .flex().items_center().justify_center().rounded_md().bg(rgb(colors.card))
+                .border_1().border_color(rgb(colors.border)).hover(|style| style.bg(rgb(colors.hover)))
+                .cursor_pointer().text_lg().text_color(rgb(colors.text)).child("＋")
+                .on_click(cx.listener(|this, _, window, cx| this.pick_channel_attachment(window, cx))))
+            .child(div().id("call-chat-emoji-toggle").w(px(40.0)).h(px(42.0))
+                .flex().items_center().justify_center().rounded_md().bg(rgb(colors.card))
+                .border_1().border_color(rgb(if self.emoji_picker_open { colors.accent } else { colors.border }))
+                .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
+                .text_lg().text_color(rgb(colors.text)).child("☺")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.emoji_picker_open = !this.emoji_picker_open;
+                    cx.notify();
+                })))
+            .child(div().flex_1().h(px(44.0)).px_3().flex().items_center()
+                .border_1().border_color(rgb(colors.border)).rounded_md().bg(rgb(colors.card))
+                .child(Input::new(&self.message_input)))
+            .child(div().id("call-chat-send").px_4().h(px(42.0))
+                .flex().items_center().justify_center().rounded_md()
+                .bg(rgb(if self.message_sending { colors.card } else { colors.accent }))
+                .hover(|style| style.bg(rgb(colors.hover)))
+                .text_sm().text_color(rgb(if self.message_sending { colors.muted } else { colors.accent_text }))
+                .cursor_pointer()
+                .child(if self.message_sending { "Enviando..." } else if self.media_uploading { "Anexando..." } else { "Enviar" })
+                .on_click(cx.listener(|this, _, window, cx| this.send_channel_message(window, cx))));
+
+        chat.child(composer)
+    }
+
     fn render_call_content(
         &self,
         colors: Colors,
@@ -1774,14 +1903,30 @@ impl PlaynoryDesktop {
                             .child(div().text_sm().text_color(rgb(colors.text)).child(format!("{community_name} · {channel_name}")))
                             .child(div().text_xs().text_color(rgb(colors.muted)).child("Chamada de voz protegida pelo LiveKit"))))
                     .child(div().flex().items_center().gap_2()
+                        .child(call_tab_button("Call", "call-stage-call", !self.call_chat_open, colors)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.call_chat_open = false;
+                                cx.notify();
+                            })))
+                        .child(call_tab_button("Chat", "call-stage-chat", self.call_chat_open, colors)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.call_chat_open = true;
+                                if let Some(channel_id) = this.selected_channel.clone() {
+                                    this.load_channel_messages(&channel_id, cx);
+                                } else {
+                                    cx.notify();
+                                }
+                            })))
                         .child(div().px_3().py_2().rounded_md().bg(rgb(colors.card)).border_1().border_color(rgb(colors.border))
                             .text_xs().text_color(rgb(colors.text)).child(format!("◷  {elapsed}")))
                         .child(div().px_3().py_2().rounded_md().bg(rgb(0x1D2824))
                             .text_xs().text_color(rgb(0x9DD5B6)).child("CONECTADO"))))
-                .child(div().flex_1().min_h(px(0.0)).flex().gap_3()
-                    .child(div().flex_1().min_w(px(0.0)).min_h(px(0.0))
-                        .child(media_stage))
-                    .when(self.call_participants_open, |this| this.child(participants_panel)))
+                .when(self.call_chat_open, |this| this.child(self.render_call_chat_content(colors, cx)))
+                .when(!self.call_chat_open, |this| this
+                    .child(div().flex_1().min_h(px(0.0)).flex().gap_3()
+                        .child(div().flex_1().min_w(px(0.0)).min_h(px(0.0))
+                            .child(media_stage))
+                        .when(self.call_participants_open, |panel| panel.child(participants_panel))))
                 .child(div().flex_none().w_full().flex().items_center().justify_center()
                     .child(div().flex().items_center().gap_2().p_2()
                         .rounded_lg().border_1().border_color(rgb(colors.border))
@@ -2484,6 +2629,21 @@ fn format_call_time(seconds: u64) -> String {
     let minutes = seconds / 60;
     let seconds = seconds % 60;
     format!("{minutes:02}:{seconds:02}")
+}
+
+fn call_tab_button(
+    label: &'static str,
+    id: &'static str,
+    active: bool,
+    colors: Colors,
+) -> gpui::Stateful<gpui::Div> {
+    div().id(id).px_3().py_2().rounded_md().border_1()
+        .border_color(rgb(if active { colors.accent } else { colors.border }))
+        .bg(rgb(if active { colors.active } else { colors.card }))
+        .hover(|style| style.bg(rgb(colors.hover)))
+        .cursor_pointer().text_sm()
+        .text_color(rgb(if active { colors.text } else { colors.muted }))
+        .child(label)
 }
 
 fn call_option_button(
