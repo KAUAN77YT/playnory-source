@@ -1536,10 +1536,10 @@ impl Render for PlaynoryDesktop {
 
         let mut dock = div().h(px(76.0)).w_full().flex_none().flex().items_center().justify_start().gap_2().px_3()
             .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel))
-            .child(dock_button("Amigos & PV", AssetIconName::MessageCircle, 22.0, Section::Friends, self.section, "dock-friends", colors, cx))
-            .child(dock_button("Squad IQ", AssetIconName::Sparkles, 20.0, Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
-            .child(dock_button("Squad Board", AssetIconName::Crosshair, 22.0, Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
-            .child(dock_button("Replay Room", AssetIconName::Film, 22.0, Section::ReplayRoom, self.section, "dock-replay", colors, cx))
+            .child(dock_button("Amigos & PV", AssetIconName::MessageCircle, 24.0, Section::Friends, self.section, "dock-friends", colors, cx))
+            .child(dock_button("Squad IQ", AssetIconName::Sparkles, 24.0, Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
+            .child(dock_button("Squad Board", AssetIconName::Crosshair, 24.0, Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
+            .child(dock_button("Replay Room", AssetIconName::Film, 24.0, Section::ReplayRoom, self.section, "dock-replay", colors, cx))
             .child(div().w(px(1.0)).h(px(42.0)).mx_1().bg(rgb(colors.border)));
 
         for (index, community) in self.communities.iter().enumerate() {
@@ -1996,8 +1996,9 @@ fn dock_button(
             .border_color(rgb(if selected { colors.accent } else { colors.border }))
             .bg(rgb(if selected { colors.active } else { colors.card }))
             .hover(|style| style.bg(rgb(colors.hover)))
-            .text_lg().text_color(rgb(if selected { colors.text } else { colors.muted }))
-            .child(Icon::new(glyph).with_size(px(icon_size)).text_color(rgb(if selected { colors.text } else { colors.muted }))))
+            .child(div().w(px(26.0)).h(px(26.0)).flex().items_center().justify_center()
+                .child(Icon::new(glyph).with_size(px(24.0))
+                    .text_color(rgb(if selected { colors.text } else { colors.muted }))))))
         .child(div().text_xs().text_color(rgb(if selected { colors.text } else { colors.muted })).child(label))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.section = target;
