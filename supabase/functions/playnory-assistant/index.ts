@@ -154,6 +154,7 @@ const { data: memoryRows, error: memoryError } =
   await ctx.supabase
     .from("assistant_memories")
     .select("content")
+    .eq("user_id", ctx.userClaims.sub)
     .order("created_at", { ascending: false })
     .limit(20);
 
