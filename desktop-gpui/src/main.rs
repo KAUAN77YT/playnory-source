@@ -12,7 +12,7 @@ use gpui_kit::base::input::{Input, InputEditorStyle, InputState};
 use playnory_native_core::{
     auth::SupabaseAuthClient,
     playnory_auth_session::{ActiveSession, AuthSessionManager, SignUpOutcome},
-    social::{Friendship, SocialProfile, SupabaseSocialClient},
+    social::{Community, Friendship, SocialProfile, SupabaseSocialClient},
     supabase_config::SupabaseConfig,
 };
 use std::sync::{Arc, LazyLock};
@@ -120,6 +120,7 @@ enum HeaderAction {
     Profile,
     CloseNotifications,
     CloseProfile,
+    CloseAssistant,
     RefreshSocial,
 }
 
@@ -175,6 +176,10 @@ struct PlaynoryDesktop {
     pending_requests: Vec<(Friendship, SocialProfile)>,
     social_loading: bool,
     social_feedback: Option<String>,
+    communities: Vec<Community>,
+    active_community: Option<String>,
+    communities_loading: bool,
+    communities_feedback: Option<String>,
 }
 
 impl PlaynoryDesktop {
@@ -232,6 +237,10 @@ impl PlaynoryDesktop {
             pending_requests: Vec::new(),
             social_loading: false,
             social_feedback: None,
+            communities: Vec::new(),
+            active_community: None,
+            communities_loading: false,
+            communities_feedback: None,
         };
 
         // Restaura automaticamente uma sessão salva no cofre seguro do Windows.
@@ -274,6 +283,7 @@ impl PlaynoryDesktop {
         };
 
         let token = session.access_token().to_string();
+        self.load_communities(cx);
         self.social_loading = true;
         self.social_feedback = None;
         cx.notify();
@@ -339,6 +349,41 @@ impl PlaynoryDesktop {
                     Err(error) => {
                         app.current_profile = None;
                         app.social_feedback = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn load_communities(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.auth_session.as_ref() else { return; };
+        let Some(user_id) = session.user().map(|user| user.id().to_string()) else { return; };
+        let Some(client) = self.social_client.clone() else { return; };
+
+        let token = session.access_token().to_string();
+        self.communities_loading = true;
+        self.communities_feedback = None;
+        cx.notify();
+
+        cx.spawn(async move |view, cx| {
+            let result = cx.background_spawn(async move {
+                client.load_communities(&token, &user_id)
+            }).await;
+
+            let _ = view.update(cx, |app, cx| {
+                app.communities_loading = false;
+                match result {
+                    Ok(communities) => {
+                        let previous = app.active_community.clone();
+                        app.active_community = previous
+                            .filter(|id| communities.iter().any(|community| &community.id == id))
+                            .or_else(|| communities.first().map(|community| community.id.clone()));
+                        app.communities = communities;
+                        app.communities_feedback = None;
+                    }
+                    Err(error) => {
+                        app.communities_feedback = Some(error.to_string());
                     }
                 }
                 cx.notify();
@@ -534,18 +579,50 @@ impl PlaynoryDesktop {
     }
 
     fn render_communities_panel(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut community_list = div().flex().flex_col().gap_2();
+        if self.communities_loading {
+            community_list = community_list.child(info_card(
+                "Carregando comunidades",
+                "Buscando os espaços dos quais sua conta participa.",
+                colors,
+            ));
+        } else if let Some(error) = self.communities_feedback.as_ref() {
+            community_list = community_list.child(feedback_card(error.clone(), colors));
+        } else if self.communities.is_empty() {
+            community_list = community_list.child(info_card(
+                "Você ainda não participa de comunidades",
+                "Quando entrar ou criar uma comunidade, ela aparecerá aqui e no dock inferior.",
+                colors,
+            ));
+        } else {
+            for (index, community) in self.communities.iter().enumerate() {
+                let fallback = ["🎮", "🛡️", "⛏️", "🐉"][index % 4];
+                community_list = community_list.child(community_list_button(
+                    community,
+                    fallback,
+                    self.active_community.as_deref() == Some(community.id.as_str()),
+                    colors,
+                    cx,
+                ));
+            }
+        }
+
         div().w(px(292.0)).flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
-            .child(section_heading("Comunidades", "Canais e espaços compartilhados", colors))
-            .child(small_label("COMUNIDADE", colors))
-            .child(info_card("Comunidades da conta", "A lista real de servidores será conectada ao serviço de comunidades.", colors))
-            .child(small_label("CANAIS DE TEXTO", colors))
-            .child(channel_button("# geral", "geral", self.selected_channel, colors, cx))
-            .child(channel_button("# novidades", "novidades", self.selected_channel, colors, cx))
-            .child(channel_button("# fórum", "forum", self.selected_channel, colors, cx))
-            .child(small_label("CANAIS DE VOZ", colors))
-            .child(info_card("Salas de voz", "Os canais de voz aparecem quando os servidores e canais forem carregados.", colors))
+            .child(section_heading("Comunidades", "Seus espaços e servidores", colors))
+            .child(small_label("MINHAS COMUNIDADES", colors))
+            .child(community_list)
+            .child(small_label("CANAIS", colors))
+            .child(info_card(
+                "Canais da comunidade",
+                "A lista de canais será carregada do servidor selecionado na próxima parte da migração.",
+                colors,
+            ))
             .child(div().flex_1())
-            .child(info_card("Cargos e permissões", "A interface web inclui cargos personalizados, permissões, fóruns e enquetes. Essas APIs ainda precisam ser portadas para Rust.", colors))
+            .child(info_card(
+                "Recursos da comunidade",
+                "Cargos, permissões, fóruns, enquetes, mensagens e canais de voz também fazem parte da migração completa.",
+                colors,
+            ))
     }
 
     fn render_main_content(&self, colors: Colors) -> gpui::AnyElement {
@@ -717,12 +794,34 @@ impl PlaynoryDesktop {
     }
 
     fn render_communities_content(&self, colors: Colors) -> impl IntoElement {
+        let community_name = self.active_community.as_deref()
+            .and_then(|id| self.communities.iter().find(|community| community.id == id))
+            .map(|community| community.name.clone())
+            .unwrap_or_else(|| "Nenhuma comunidade selecionada".to_string());
+
         div().flex_1().flex().flex_col().bg(rgb(colors.background))
-            .child(page_header("Comunidade", format!("Canal #{}", self.selected_channel), colors))
+            .child(page_header(
+                "Comunidade",
+                format!("{} · Canal #{}", community_name, self.selected_channel),
+                colors,
+            ))
             .child(div().flex_1().flex().flex_col().gap_3().p_5()
-                .child(info_card("Mensagens do canal", "A lista de mensagens será exibida aqui quando o serviço de comunidades estiver conectado.", colors))
-                .child(info_card("Fóruns e enquetes", "A versão web inclui publicações, respostas, votações e filtros. Essas operações ainda precisam da camada Rust.", colors)))
-            .child(div().flex_none().p_3().bg(rgb(colors.panel)).child(info_card("Composição de mensagem", "O envio de mensagens será conectado ao Supabase na etapa de integração.", colors)))
+                .child(info_card(
+                    "Mensagens do canal",
+                    "As mensagens reais serão carregadas depois da seleção e leitura dos canais do servidor.",
+                    colors,
+                ))
+                .child(info_card(
+                    "Fóruns e enquetes",
+                    "Publicações, respostas, votações e filtros do App.jsx serão migrados com suas operações e regras.",
+                    colors,
+                )))
+            .child(div().flex_none().p_3().bg(rgb(colors.panel)).child(info_card(
+                "Composição de mensagem",
+                "O envio, anexos e sincronização em tempo real ainda serão ligados à camada nativa.",
+                colors,
+            )))
+
     }
 }
 
@@ -746,14 +845,24 @@ impl Render for PlaynoryDesktop {
             .unwrap_or_else(|| "Não disponível".to_string());
         let account_email = "Conta autenticada".to_string();
 
-        let dock = div().h(px(76.0)).flex_none().flex().items_center().justify_center().gap_2().px_3()
+        let mut dock = div().h(px(76.0)).w_full().flex_none().flex().items_center().justify_start().gap_2().px_3()
             .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel))
-            .child(dock_button("♙  Amigos & PV", Section::Friends, self.section, "dock-friends", colors, cx))
-            .child(dock_button("✦  Squad IQ", Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
-            .child(dock_button("▦  Squad Board", Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
-            .child(dock_button("▶  Replay Room", Section::ReplayRoom, self.section, "dock-replay", colors, cx))
-            .child(div().w(px(1.0)).h(px(30.0)).bg(rgb(colors.border)))
-            .child(dock_button("◈  Comunidades", Section::Communities, self.section, "dock-communities", colors, cx));
+            .child(dock_button("Amigos & PV", "☷", Section::Friends, self.section, "dock-friends", colors, cx))
+            .child(dock_button("Squad IQ", "✧", Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
+            .child(dock_button("Squad Board", "⌖", Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
+            .child(dock_button("Replay Room", "▣", Section::ReplayRoom, self.section, "dock-replay", colors, cx))
+            .child(div().w(px(1.0)).h(px(42.0)).mx_1().bg(rgb(colors.border)));
+
+        for (index, community) in self.communities.iter().enumerate() {
+            let fallback = ["🎮", "🛡️", "⛏️", "🐉"][index % 4];
+            dock = dock.child(community_dock_button(
+                community,
+                fallback,
+                self.active_community.as_deref() == Some(community.id.as_str()),
+                colors,
+                cx,
+            ));
+        }
 
         let mut root = div().size_full().flex().flex_col().bg(rgb(colors.background)).text_color(rgb(colors.text))
             .child(div().h(px(72.0)).flex_none().flex().items_center().gap_4().px_5().bg(rgb(colors.panel))
@@ -774,18 +883,23 @@ impl Render for PlaynoryDesktop {
             .child(dock);
 
         if self.assistant_open {
-            root = root.child(div().absolute().bottom(px(92.0)).right(px(20.0)).w(px(330.0)).p_4().rounded_lg()
-                .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel)).flex().flex_col().gap_2()
-                .child(div().text_lg().text_color(rgb(colors.text)).child("Assistente Pessoal Gamer"))
-                .child(info_card("Assistente da Playnory", "O App.jsx usa a função playnory-assistant. A chamada da função e o histórico de conversa ainda serão ligados ao núcleo Rust.", colors))
-                .child(header_action_button("Fechar", "assistant-close", HeaderAction::CloseProfile, colors, cx)));
+            root = root.child(div().absolute().bottom(px(92.0)).right(px(20.0)).w(px(360.0)).p_4().rounded_lg()
+                .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel)).flex().flex_col().gap_3()
+                .child(div().flex().items_center().gap_3()
+                    .child(community_icon_badge("🤖".to_string(), 40.0, colors))
+                    .child(div().flex_1().flex().flex_col().gap_1()
+                        .child(div().text_sm().text_color(rgb(colors.text)).child("Assistente Pessoal Gamer"))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child("Guia da Playnory"))))
+                    .child(header_action_button("×", "assistant-close", HeaderAction::CloseAssistant, colors, cx)))
+                .child(info_card("Assistente da Playnory", "A interface original mantém conversas, sugestões rápidas e histórico usando a função playnory-assistant. Essa integração completa ainda será portada; não vou simular respostas.", colors)));
         }
 
         root = root.child(div().id("playnory-assistant-toggle").absolute().bottom(px(92.0)).right(px(20.0))
-            .px_3().py_2().rounded_md().border_1().border_color(rgb(colors.border))
+            .w(px(52.0)).h(px(52.0)).flex().items_center().justify_center()
+            .rounded_full().border_1().border_color(rgb(colors.accent))
             .bg(rgb(colors.card)).hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
-            .text_sm().text_color(rgb(colors.text))
-            .child(if self.assistant_open { "Assistente aberto" } else { "Assistente Gamer" })
+            .text_xl().text_color(rgb(colors.text))
+            .child(if self.assistant_open { "×" } else { "🤖" })
             .on_click(cx.listener(|this, _, _, cx| { this.assistant_open = !this.assistant_open; cx.notify(); })));
 
         if self.notifications_open {
@@ -1074,19 +1188,128 @@ fn channel_button(label: &'static str, channel: &'static str, selected_channel: 
         .on_click(cx.listener(move |this, _, _, cx| { this.selected_channel = channel; cx.notify(); }))
 }
 
-fn dock_button(label: &'static str, target: Section, active_section: Section, id: &'static str, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
-    div().id(id).px_3().py_2().rounded_md().border_1()
-        .border_color(rgb(if target == active_section { colors.accent } else { colors.border }))
-        .bg(rgb(if target == active_section { colors.active } else { colors.panel }))
-        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer().text_sm()
-        .text_color(rgb(if target == active_section { colors.text } else { colors.muted }))
-        .child(label)
+fn dock_button(
+    label: &'static str,
+    glyph: &'static str,
+    target: Section,
+    active_section: Section,
+    id: &'static str,
+    colors: Colors,
+    cx: &mut Context<PlaynoryDesktop>,
+) -> impl IntoElement {
+    let selected = target == active_section;
+    div().id(id).w(px(58.0)).h(px(68.0)).flex().flex_col().items_center().justify_center().gap_1()
+        .cursor_pointer()
+        .child(div().w(px(47.0)).h(px(47.0)).flex().items_center().justify_center()
+            .rounded_lg().border_1()
+            .border_color(rgb(if selected { colors.accent } else { colors.border }))
+            .bg(rgb(if selected { colors.active } else { colors.card }))
+            .hover(|style| style.bg(rgb(colors.hover)))
+            .text_lg().text_color(rgb(if selected { colors.text } else { colors.muted }))
+            .child(glyph))
+        .child(div().text_xs().text_color(rgb(if selected { colors.text } else { colors.muted })).child(label))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.section = target;
             this.notifications_open = false;
             this.profile_open = false;
             cx.notify();
         }))
+}
+
+fn community_dock_button(
+    community: &Community,
+    fallback_icon: &str,
+    selected: bool,
+    colors: Colors,
+    cx: &mut Context<PlaynoryDesktop>,
+) -> impl IntoElement {
+    let community_id = community.id.clone();
+    let name = community.name.clone();
+    let icon = community_icon_element(
+        community.icon.as_deref(),
+        fallback_icon,
+        &community.id,
+        47.0,
+        colors,
+    );
+    div().id(format!("dock-community-{}", community.id))
+        .w(px(58.0)).h(px(68.0)).flex().flex_col().items_center().justify_center().gap_1()
+        .cursor_pointer()
+        .child(div().w(px(47.0)).h(px(47.0)).border_1()
+            .border_color(rgb(if selected { colors.accent } else { colors.border }))
+            .rounded_lg().bg(rgb(if selected { colors.active } else { colors.card }))
+            .child(icon))
+        .child(div().w(px(58.0)).text_xs().text_color(rgb(if selected { colors.text } else { colors.muted }))
+            .child(name))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.section = Section::Communities;
+            this.active_community = Some(community_id.clone());
+            this.notifications_open = false;
+            this.profile_open = false;
+            cx.notify();
+        }))
+}
+
+fn community_list_button(
+    community: &Community,
+    fallback_icon: &str,
+    selected: bool,
+    colors: Colors,
+    cx: &mut Context<PlaynoryDesktop>,
+) -> impl IntoElement {
+    let community_id = community.id.clone();
+    let name = community.name.clone();
+    let icon = community_icon_element(
+        community.icon.as_deref(),
+        fallback_icon,
+        &community.id,
+        40.0,
+        colors,
+    );
+    div().id(format!("community-row-{}", community.id)).w_full().px_3().py_2()
+        .rounded_lg().border_1()
+        .border_color(rgb(if selected { colors.accent } else { colors.border }))
+        .bg(rgb(if selected { colors.active } else { colors.card }))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
+        .flex().items_center().gap_3()
+        .child(icon)
+        .child(div().flex_1().text_sm().text_color(rgb(colors.text)).child(name))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.section = Section::Communities;
+            this.active_community = Some(community_id.clone());
+            this.notifications_open = false;
+            this.profile_open = false;
+            cx.notify();
+        }))
+}
+
+fn community_icon_element(
+    icon: Option<&str>,
+    fallback_icon: &str,
+    key: &str,
+    dimension: f32,
+    colors: Colors,
+) -> gpui::AnyElement {
+    if let Some(source) = icon.filter(|value| value.starts_with("https://") || value.starts_with("http://")) {
+        let loading_icon = fallback_icon.to_string();
+        let fallback = loading_icon.clone();
+        img(source.to_string())
+            .id(format!("community-icon-{key}"))
+            .w(px(dimension)).h(px(dimension)).rounded_lg()
+            .with_loading(move || community_icon_badge(loading_icon.clone(), dimension, colors).into_any_element())
+            .with_fallback(move || community_icon_badge(fallback.clone(), dimension, colors).into_any_element())
+            .into_any_element()
+    } else {
+        let glyph = icon.map(str::trim).filter(|value| !value.is_empty())
+            .unwrap_or(fallback_icon).to_string();
+        community_icon_badge(glyph, dimension, colors).into_any_element()
+    }
+}
+
+fn community_icon_badge(glyph: String, dimension: f32, colors: Colors) -> impl IntoElement {
+    div().w(px(dimension)).h(px(dimension)).flex().items_center().justify_center()
+        .rounded_lg().border_1().border_color(rgb(colors.border)).bg(rgb(colors.card))
+        .text_lg().text_color(rgb(colors.text)).child(glyph)
 }
 
 fn header_action_button(label: &'static str, id: &'static str, action: HeaderAction, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
@@ -1099,6 +1322,7 @@ fn header_action_button(label: &'static str, id: &'static str, action: HeaderAct
                 HeaderAction::Profile => { this.profile_open = !this.profile_open; this.notifications_open = false; }
                 HeaderAction::CloseNotifications => this.notifications_open = false,
                 HeaderAction::CloseProfile => this.profile_open = false,
+                HeaderAction::CloseAssistant => this.assistant_open = false,
                 HeaderAction::RefreshSocial => this.load_social_data(cx),
             }
             cx.notify();
