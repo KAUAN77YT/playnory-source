@@ -259,6 +259,7 @@ struct PlaynoryDesktop {
     call_share_options_open: bool,
     call_share_quality: String,
     call_capture_window: bool,
+    call_share_audio_enabled: bool,
     call_video_frames: HashMap<String, Arc<Image>>,
 }
 
@@ -362,6 +363,7 @@ impl PlaynoryDesktop {
             call_share_options_open: false,
             call_share_quality: "720p30".to_string(),
             call_capture_window: false,
+            call_share_audio_enabled: false,
             call_video_frames: HashMap::new(),
         };
 
@@ -851,7 +853,12 @@ impl PlaynoryDesktop {
 
     fn set_call_screen_share(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if let Some(controller) = self.call_controller.as_ref() {
-            controller.set_screen_share(enabled, self.call_share_quality.clone(), self.call_capture_window);
+            controller.set_screen_share(
+                enabled,
+                self.call_share_quality.clone(),
+                self.call_capture_window,
+                self.call_share_audio_enabled,
+            );
             self.call_notice = Some(if enabled {
                 "Preparando transmissão...".to_string()
             } else {
@@ -1827,6 +1834,19 @@ impl PlaynoryDesktop {
                     let _ = index;
                 }
                 settings = settings.child(quality_row)
+                    .child(div().flex().items_center().justify_between().p_2().rounded_md().bg(rgb(colors.card))
+                        .child(div().flex().flex_col().gap_1()
+                            .child(div().text_sm().text_color(rgb(colors.text)).child("Áudio do dispositivo"))
+                            .child(div().text_xs().text_color(rgb(colors.muted)).child("Inclui o som do jogo e de outros aplicativos.")))
+                        .child(call_option_button(
+                            if self.call_share_audio_enabled { "Ativado" } else { "Desativado" },
+                            "share-audio-toggle",
+                            self.call_share_audio_enabled,
+                            colors,
+                        ).on_click(cx.listener(|this, _, _, cx| {
+                            this.call_share_audio_enabled = !this.call_share_audio_enabled;
+                            cx.notify();
+                        }))))
                     .child(div().flex().items_center().justify_between()
                         .child(div().flex().flex_col().gap_1()
                             .child(div().text_sm().text_color(rgb(colors.text)).child("Origem da captura"))
