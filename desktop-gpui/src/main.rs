@@ -634,6 +634,7 @@ impl PlaynoryDesktop {
 
         let token = session.access_token().to_string();
         let submitted_content = submitted_content.clone();
+        let request_channel_id = channel_id.clone();
         self.message_sending = true;
         self.channel_messages_feedback = None;
         self.emoji_picker_open = false;
@@ -641,7 +642,7 @@ impl PlaynoryDesktop {
 
         cx.spawn_in(window, async move |view, cx| {
             let result = cx.background_spawn(async move {
-                client.send_channel_message(&token, &channel_id, &user_id, &content)
+                client.send_channel_message(&token, &request_channel_id, &user_id, &content)
             }).await;
 
             let _ = view.update_in(cx, |app, window, cx| {
@@ -688,6 +689,7 @@ impl PlaynoryDesktop {
 
         let token = session.access_token().to_string();
         let caption = self.message_input.read(cx).value().to_string();
+        let upload_channel_id = channel_id.clone();
         let paths_receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -718,7 +720,7 @@ impl PlaynoryDesktop {
             let result = cx.background_spawn(async move {
                 client.upload_channel_attachment(
                     &token,
-                    &channel_id,
+                    &upload_channel_id,
                     &user_id,
                     &file_path,
                     &upload_caption,
@@ -1266,7 +1268,7 @@ impl PlaynoryDesktop {
 
                 let mut message_body = div().flex().flex_col().gap_1().flex_1()
                     .child(div().flex().items_center().gap_2()
-                        .child(div().text_sm().text_color(rgb(colors.text)).child(username))
+                        .child(div().text_sm().text_color(rgb(colors.text)).child(username.clone()))
                         .child(div().text_xs().text_color(rgb(colors.muted)).child(timestamp)));
 
                 if !message.display_text.trim().is_empty() {
