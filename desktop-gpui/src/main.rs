@@ -1947,10 +1947,17 @@ impl PlaynoryDesktop {
                             }))
                     );
                 }
-                    .child(primary_action("Iniciar transmissão", "start-screen-share", colors)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    .child(primary_action(
+                        if self.call_selected_source_id.is_some() { "Iniciar transmissão" } else { "Atualizar origens" },
+                        "start-screen-share",
+                        colors,
+                    ).on_click(cx.listener(|this, _, _, cx| {
+                        if this.call_selected_source_id.is_some() {
                             this.set_call_screen_share(true, cx);
-                        })));
+                        } else {
+                            this.load_call_capture_sources(this.call_capture_window, cx);
+                        }
+                    })));
                 stage = stage.child(settings);
             }
         } else {
