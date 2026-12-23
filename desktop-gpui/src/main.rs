@@ -1609,32 +1609,40 @@ impl PlaynoryDesktop {
                     "Conectado"
                 };
                 let role_text = if participant.is_local { "VOCÊ" } else { "PARTICIPANTE" };
+                let screen_frame = self.call_video_frames
+                    .get(&format!("{}:screen", participant.identity)).cloned();
+                let camera_frame = self.call_video_frames
+                    .get(&format!("{}:camera", participant.identity)).cloned();
+                let video_preview = if let Some(frame) = screen_frame.or(camera_frame) {
+                    img(frame).w(px(188.0)).h(px(118.0)).rounded_md().into_any_element()
+                } else {
+                    div().w(px(76.0)).h(px(76.0)).rounded_full()
+                        .border_2().border_color(rgb(if speaking { colors.accent } else { colors.border }))
+                        .bg(rgb(if speaking { colors.active } else { 0x222630 }))
+                        .flex().items_center().justify_center()
+                        .text_2xl().text_color(rgb(colors.text)).child(initial).into_any_element()
+                };
                 participant_tiles = participant_tiles.child(
                     div().id(format!("call-tile-{}-{index}", participant.identity))
-                        .w(px(220.0)).h(px(210.0)).flex_none()
-                        .flex().flex_col().items_center().justify_center().gap_3()
+                        .w(px(226.0)).h(px(226.0)).flex_none()
+                        .flex().flex_col().items_center().justify_center().gap_2().p_3()
                         .rounded_lg().border_1()
                         .border_color(rgb(if speaking { colors.accent } else { colors.border }))
                         .bg(rgb(if speaking { 0x191D24 } else { 0x14171D }))
-                        .child(div().px_2().py_1().rounded_full()
-                            .bg(rgb(if participant.is_local { colors.active } else { colors.card }))
-                            .text_xs().text_color(rgb(colors.muted)).child(role_text))
-                        .child(div().w(px(76.0)).h(px(76.0)).rounded_full()
-                            .border_2().border_color(rgb(if speaking { colors.accent } else { colors.border }))
-                            .bg(rgb(if speaking { colors.active } else { 0x222630 }))
-                            .flex().items_center().justify_center()
-                            .text_2xl().text_color(rgb(colors.text)).child(initial))
-                        .child(div().flex().flex_col().items_center().gap_1()
-                            .child(div().text_sm().text_color(rgb(colors.text)).child(participant.name.clone()))
+                        .child(div().w_full().flex().items_center().justify_between()
+                            .child(div().px_2().py_1().rounded_full()
+                                .bg(rgb(if participant.is_local { colors.active } else { colors.card }))
+                                .text_xs().text_color(rgb(colors.muted)).child(role_text))
                             .child(div().text_xs().text_color(rgb(if speaking { colors.accent } else { colors.muted }))
-                                .child(state_text)))
-                        .child(div().flex().items_center().gap_2()
+                                .child(if speaking { "● FALANDO" } else if participant.sharing_screen { "TELA AO VIVO" } else { " " })))
+                        .child(video_preview)
+                        .child(div().w_full().flex().items_center().justify_between().gap_1()
+                            .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_1()
+                                .child(div().text_sm().text_color(rgb(colors.text)).child(participant.name.clone()))
+                                .child(div().text_xs().text_color(rgb(colors.muted)).child(state_text)))
                             .child(div().px_2().py_1().rounded_md().bg(rgb(colors.card))
-                                .text_xs().text_color(rgb(if participant.microphone_muted { 0xE4A49A } else { colors.muted }))
-                                .child(if participant.microphone_muted { "MIC OFF" } else { "MIC ON" }))
-                            .child(div().px_2().py_1().rounded_md().bg(rgb(colors.card))
-                                .text_xs().text_color(rgb(colors.muted))
-                                .child(if participant.sharing_screen { "AO VIVO" } else { "ÁUDIO" })))
+                                .text_xs().text_color(rgb(if participant.microphone_muted { 0xE4A49A } else { 0x9DD5B6 }))
+                                .child(if participant.microphone_muted { "MIC OFF" } else { "MIC ON" })))
                 );
             }
 
@@ -1700,6 +1708,34 @@ impl PlaynoryDesktop {
                             this.set_call_microphone(enabled, cx);
                         })))
                         .child(call_control(
+                            if self.call_camera_enabled { "Câmera" } else { "Ligar câmera" },
+                            if self.call_camera_enabled { "CAM ON" } else { "CAM OFF" },
+                            "call-camera-toggle",
+                            self.call_camera_enabled,
+                            false,
+                            colors,
+                            cx,
+                        ).on_click(cx.listener(|this, _, _, cx| {
+                            let enabled = !this.call_camera_enabled;
+                            this.set_call_camera(enabled, cx);
+                        })))
+                        .child(call_control(
+                            if self.call_screen_share_enabled { "Parar tela" } else { "Compartilhar" },
+                            if self.call_screen_share_enabled { "PARAR" } else { "TELA" },
+                            "call-screen-toggle",
+                            self.call_screen_share_enabled,
+                            false,
+                            colors,
+                            cx,
+                        ).on_click(cx.listener(|this, _, _, cx| {
+                            if this.call_screen_share_enabled {
+                                this.set_call_screen_share(false, cx);
+                            } else {
+                                this.call_share_options_open = !this.call_share_options_open;
+                                cx.notify();
+                            }
+                        })))
+                        .child(call_control(
                             if self.call_deafened { "Ouvir" } else { "Ensurdecer" },
                             if self.call_deafened { "OUVIR" } else { "MUDO" },
                             "call-deafen-toggle",
@@ -1750,6 +1786,67 @@ impl PlaynoryDesktop {
                             cx,
                         ).on_click(cx.listener(|this, _, _, cx| this.leave_call(cx)))))
                 );
+
+            if self.call_share_options_open && !self.call_screen_share_enabled {
+                let mut settings = div().flex_none().w_full().p_3().rounded_lg()
+                    .border_1().border_color(rgb(colors.border)).bg(rgb(0x12151A))
+                    .flex().flex_col().gap_3()
+                    .child(div().flex().items_center().justify_between()
+                        .child(div().flex().flex_col().gap_1()
+                            .child(div().text_sm().text_color(rgb(colors.text)).child("Configurar transmissão"))
+                            .child(div().text_xs().text_color(rgb(colors.muted)).child("Escolha a origem e a qualidade antes de compartilhar.")))
+                        .child(text_action("Fechar", "close-share-options", colors)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.call_share_options_open = false;
+                                cx.notify();
+                            }))))
+                    .child(div().flex().items_center().gap_2()
+                        .child(small_label("QUALIDADE", colors)));
+                let qualities = [
+                    ("480p · 30", "480p30"),
+                    ("720p · 30", "720p30"),
+                    ("720p · 60", "720p60"),
+                    ("1080p · 30", "1080p30"),
+                    ("1080p · 60", "1080p60"),
+                    ("4K · 120", "4k120"),
+                ];
+                let mut quality_row = div().flex().items_center().gap_2().wrap();
+                for (index, (label, quality)) in qualities.iter().enumerate() {
+                    let quality_value = (*quality).to_string();
+                    quality_row = quality_row.child(
+                        call_option_button(
+                            label,
+                            if self.call_share_quality == *quality { "quality-selected" } else { "quality-option" },
+                            self.call_share_quality == *quality,
+                            colors,
+                        ).on_click(cx.listener(move |this, _, _, cx| {
+                            this.call_share_quality = quality_value.clone();
+                            cx.notify();
+                        }))
+                    );
+                    let _ = index;
+                }
+                settings = settings.child(quality_row)
+                    .child(div().flex().items_center().justify_between()
+                        .child(div().flex().flex_col().gap_1()
+                            .child(div().text_sm().text_color(rgb(colors.text)).child("Origem da captura"))
+                            .child(div().text_xs().text_color(rgb(colors.muted))
+                                .child(if self.call_capture_window { "Uma janela específica" } else { "Tela inteira" })))
+                        .child(call_option_button(
+                            if self.call_capture_window { "Usar tela" } else { "Capturar janela" },
+                            "capture-source-toggle",
+                            self.call_capture_window,
+                            colors,
+                        ).on_click(cx.listener(|this, _, _, cx| {
+                            this.call_capture_window = !this.call_capture_window;
+                            cx.notify();
+                        }))))
+                    .child(primary_action("Iniciar transmissão", "start-screen-share", colors)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_call_screen_share(true, cx);
+                        })));
+                stage = stage.child(settings);
+            }
         } else {
             stage = stage
                 .child(div().flex_none().flex().items_center().justify_between()
@@ -2219,6 +2316,21 @@ fn format_call_time(seconds: u64) -> String {
     let minutes = seconds / 60;
     let seconds = seconds % 60;
     format!("{minutes:02}:{seconds:02}")
+}
+
+fn call_option_button(
+    label: &'static str,
+    id: &'static str,
+    active: bool,
+    colors: Colors,
+) -> gpui::Stateful<gpui::Div> {
+    div().id(id).px_3().py_2().rounded_md().border_1()
+        .border_color(rgb(if active { colors.accent } else { colors.border }))
+        .bg(rgb(if active { colors.active } else { colors.card }))
+        .hover(|style| style.bg(rgb(colors.hover)))
+        .cursor_pointer()
+        .text_xs().text_color(rgb(if active { colors.text } else { colors.muted }))
+        .child(label)
 }
 
 fn call_control(
