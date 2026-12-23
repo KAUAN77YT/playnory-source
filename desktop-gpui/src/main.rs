@@ -892,7 +892,7 @@ impl Render for PlaynoryDesktop {
                         .child(bot_icon(21.0, colors.text)))
                     .child(div().flex_1().flex().flex_col().gap_1()
                         .child(div().text_sm().text_color(rgb(colors.text)).child("Assistente Pessoal Gamer"))
-                        .child(div().text_xs().text_color(rgb(colors.muted)).child("Guia da Playnory"))))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child("Guia da Playnory")))
                     .child(header_action_button("×", "assistant-close", HeaderAction::CloseAssistant, colors, cx)))
                 .child(info_card("Assistente da Playnory", "A interface original mantém conversas, sugestões rápidas e histórico usando a função playnory-assistant. Essa integração completa ainda será portada; não vou simular respostas.", colors)));
         }
