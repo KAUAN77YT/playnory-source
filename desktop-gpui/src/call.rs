@@ -291,14 +291,14 @@ async fn run_call(
                         break;
                     }
                     Some(RoomEvent::TrackSubscribed { track, participant, .. }) => {
-                        if let RemoteTrack::Video(video_track) = track {
+                        if let RemoteTrack::Video(video_track) = &track {
                             let source = if video_track.source() == TrackSource::Screenshare {
                                 CallVideoSource::Screen
                             } else {
                                 CallVideoSource::Camera
                             };
                             spawn_remote_video(
-                                video_track,
+                                track,
                                 participant.identity().to_string(),
                                 source,
                                 events.clone(),
@@ -307,7 +307,7 @@ async fn run_call(
                         publish_participants(&room, &display_name, microphone_enabled, &events);
                     }
                     Some(RoomEvent::TrackUnsubscribed { track, participant, .. }) => {
-                        if let RemoteTrack::Video(video_track) = track {
+                        if let RemoteTrack::Video(video_track) = &track {
                             let source = if video_track.source() == TrackSource::Screenshare {
                                 CallVideoSource::Screen
                             } else {
@@ -594,10 +594,7 @@ async fn start_screen_capture(
                 thread::sleep(frame_interval);
             }
         })
-        .map_err(|error| {
-            let _ = room.local_participant().unpublish_track;
-            format!("Não foi possível iniciar a captura: {error}")
-        })?;
+        .map_err(|error| format!("Não foi possível iniciar a captura: {error}"))?;
 
     match ready_rx.await {
         Ok(Ok(())) => Ok(VideoCaptureHandle { stop_signal, publication }),
@@ -669,7 +666,13 @@ async fn start_camera_capture(room: &Room) -> Result<VideoCaptureHandle, String>
                 match camera.frame() {
                     Ok(frame) => {
                         let raw = frame.buffer();
-                        if let Some(buffer) = rgb24_to_i420(raw.as_ref(), 1280, 720) {
+                        if let Some(buffer) = rgb24_to_i420(
+                            raw.as_ref(),
+                            input_width,
+                            input_height,
+                            1280,
+                            720,
+                        ) {
                             let video_frame = VideoFrame {
                                 rotation: VideoRotation::VideoRotation0,
                                 timestamp_us: 0,
@@ -706,11 +709,22 @@ async fn start_camera_capture(_room: &Room) -> Result<VideoCaptureHandle, String
     Err("A captura de câmera está disponível nesta versão para Windows.".to_string())
 }
 
-fn rgb24_to_i420(rgb: &[u8], width: u32, height: u32) -> Option<I420Buffer> {
-    if rgb.len() < (width * height * 3) as usize || width == 0 || height == 0 {
+fn rgb24_to_i420(
+    rgb: &[u8],
+    input_width: u32,
+    input_height: u32,
+    width: u32,
+    height: u32,
+) -> Option<I420Buffer> {
+    if input_width == 0 || input_height == 0 || width == 0 || height == 0
+        || rgb.len() < (input_width * input_height * 3) as usize
+    {
         return None;
     }
 
+    let input = image::RgbImage::from_raw(input_width, input_height, rgb.to_vec())?;
+    let resized = image::imageops::resize(&input, width, height, image::imageops::FilterType::Triangle);
+    let rgb = resized.as_raw();
     let mut buffer = I420Buffer::new(width, height);
     let (stride_y, stride_u, stride_v) = buffer.strides();
     let (y_plane, u_plane, v_plane) = buffer.data_mut();
@@ -765,11 +779,12 @@ fn rgb24_to_i420(rgb: &[u8], width: u32, height: u32) -> Option<I420Buffer> {
 }
 
 fn spawn_remote_video(
-    track: livekit::prelude::RemoteVideoTrack,
+    track: RemoteTrack,
     identity: String,
     source: CallVideoSource,
     events: mpsc::UnboundedSender<CallEvent>,
 ) {
+    let RemoteTrack::Video(track) = track else { return; };
     let rtc_track = track.rtc_track();
     tokio::spawn(async move {
         let mut stream = NativeVideoStream::new(rtc_track);
