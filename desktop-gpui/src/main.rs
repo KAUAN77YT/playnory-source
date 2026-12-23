@@ -1855,7 +1855,7 @@ impl PlaynoryDesktop {
             }
 
             let mut participants_panel = div().w(px(238.0)).flex_none().min_h(px(0.0))
-                .flex().flex_col().gap_3().p_3().rounded_lg()
+                .overflow_y_scrollbar().flex().flex_col().gap_3().p_3().rounded_lg()
                 .border_1().border_color(rgb(colors.border)).bg(rgb(0x12151A))
                 .child(div().flex().items_center().justify_between()
                     .child(div().flex().flex_col().gap_1()
