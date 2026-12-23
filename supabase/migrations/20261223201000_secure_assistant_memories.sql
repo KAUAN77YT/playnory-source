@@ -7,6 +7,15 @@ create table if not exists public.assistant_memories (
   created_at timestamptz not null default now()
 );
 
+-- A tabela já pode existir em instalações anteriores. Reaplica a
+-- restrição para garantir tanto o mínimo quanto o máximo de caracteres.
+alter table public.assistant_memories
+  drop constraint if exists assistant_memories_content_check;
+
+alter table public.assistant_memories
+  add constraint assistant_memories_content_check
+  check (char_length(content) between 1 and 1000);
+
 create index if not exists assistant_memories_user_created_idx
   on public.assistant_memories (user_id, created_at desc);
 
