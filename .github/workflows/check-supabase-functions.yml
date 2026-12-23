@@ -20,6 +20,8 @@ on:
       - playnory-2.0-gpui
     paths:
       - "supabase/functions/livekit-token/**"
+      - "supabase/functions/playnory-assistant/**"
+      - "supabase/deno.json"
       - ".github/workflows/check-supabase-functions.yml"
 
 permissions:
