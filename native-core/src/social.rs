@@ -10,6 +10,7 @@ pub enum SocialError {
     Api { status: u16, message: String },
     InvalidResponse,
     InvalidConfig,
+    File(String),
 }
 
 impl std::fmt::Display for SocialError {
@@ -25,6 +26,7 @@ impl std::fmt::Display for SocialError {
             Self::InvalidConfig => {
                 write!(f, "A configuração do Supabase é inválida.")
             }
+            Self::File(message) => write!(f, "{message}"),
         }
     }
 }
@@ -65,6 +67,50 @@ pub struct CommunityChannel {
     #[serde(rename = "type")]
     pub channel_type: Option<String>,
     pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ChannelMessageRow {
+    pub id: String,
+    pub content: String,
+    pub created_at: Option<String>,
+    pub user_id: String,
+    pub channel_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChatMediaAttachment {
+    pub path: String,
+    pub name: Option<String>,
+    #[serde(rename = "mimeType")]
+    pub mime_type: Option<String>,
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatMediaEnvelope {
+    #[serde(default)]
+    text: String,
+    attachment: Option<ChatMediaAttachment>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SignedStorageUrl {
+    #[serde(rename = "signedURL")]
+    signed_url: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChannelMessage {
+    pub id: String,
+    pub content: String,
+    pub display_text: String,
+    pub created_at: Option<String>,
+    pub user_id: String,
+    pub channel_id: String,
+    pub profile: Option<SocialProfile>,
+    pub attachment: Option<ChatMediaAttachment>,
+    pub media_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -176,6 +222,215 @@ impl SupabaseSocialClient {
             .map_err(SocialError::Network)?;
 
         Self::parse(response)
+    }
+
+    fn storage_object_url(
+        &self,
+        endpoint: &str,
+        bucket: &str,
+        object_path: &str,
+    ) -> Result<reqwest::Url, SocialError> {
+        let mut url = reqwest::Url::parse(&format!("{}/storage/v1/object/{}", self.base_url, endpoint))
+            .map_err(|_| SocialError::InvalidConfig)?;
+        {
+            let mut segments = url.path_segments_mut().map_err(|_| SocialError::InvalidConfig)?;
+            segments.push(bucket);
+            segments.extend(object_path.split('/'));
+        }
+        Ok(url)
+    }
+
+    fn create_chat_media_signed_url(
+        &self,
+        token: &str,
+        object_path: &str,
+    ) -> Result<String, SocialError> {
+        let url = self.storage_object_url("sign", "chat-media", object_path)?;
+        let response = self.http
+            .post(url)
+            .header("apikey", &self.publishable_key)
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "expiresIn": 60 * 60 * 24 * 7 }))
+            .send()
+            .map_err(SocialError::Network)?;
+        let signed: SignedStorageUrl = Self::parse(response)?;
+        if signed.signed_url.starts_with("https://") || signed.signed_url.starts_with("http://") {
+            return Ok(signed.signed_url);
+        }
+        if signed.signed_url.starts_with("/storage/v1/") {
+            return Ok(format!("{}{}", self.base_url, signed.signed_url));
+        }
+        Ok(format!(
+            "{}/storage/v1{}",
+            self.base_url,
+            if signed.signed_url.starts_with('/') { signed.signed_url } else { format!("/{}", signed.signed_url) }
+        ))
+    }
+
+    pub fn load_channel_messages(
+        &self,
+        token: &str,
+        channel_id: &str,
+    ) -> Result<Vec<ChannelMessage>, SocialError> {
+        let channel_filter = format!("eq.{channel_id}");
+        let response = self.request(token, "messages")
+            .query(&[
+                ("select", "id,content,created_at,user_id,channel_id"),
+                ("channel_id", channel_filter.as_str()),
+                ("order", "created_at.asc"),
+                ("limit", "100"),
+            ])
+            .send()
+            .map_err(SocialError::Network)?;
+        let rows: Vec<ChannelMessageRow> = Self::parse(response)?;
+
+        let mut user_ids = rows.iter().map(|row| row.user_id.clone()).collect::<Vec<_>>();
+        user_ids.sort();
+        user_ids.dedup();
+        let profiles = self.load_profiles(token, &user_ids)?;
+        let profiles = profiles.into_iter().map(|profile| (profile.id.clone(), profile)).collect::<std::collections::HashMap<_, _>>();
+
+        rows.into_iter().map(|row| {
+            let (display_text, attachment) = if let Some(json) = row.content.strip_prefix("PG_MEDIA_V1:") {
+                match serde_json::from_str::<ChatMediaEnvelope>(json) {
+                    Ok(envelope) => (envelope.text, envelope.attachment),
+                    Err(_) => (row.content.clone(), None),
+                }
+            } else {
+                (row.content.clone(), None)
+            };
+            let media_url = match attachment.as_ref() {
+                Some(attachment) => self.create_chat_media_signed_url(token, &attachment.path).ok(),
+                None => None,
+            };
+
+            Ok(ChannelMessage {
+                id: row.id,
+                content: row.content,
+                display_text,
+                created_at: row.created_at,
+                profile: profiles.get(&row.user_id).cloned(),
+                user_id: row.user_id,
+                channel_id: row.channel_id,
+                attachment,
+                media_url,
+            })
+        }).collect()
+    }
+
+    fn insert_channel_message(
+        &self,
+        token: &str,
+        channel_id: &str,
+        user_id: &str,
+        content: &str,
+    ) -> Result<(), SocialError> {
+        let response = self.http
+            .post(self.endpoint("messages"))
+            .header("apikey", &self.publishable_key)
+            .bearer_auth(token)
+            .header("Prefer", "return=minimal")
+            .json(&serde_json::json!({
+                "channel_id": channel_id,
+                "user_id": user_id,
+                "content": content,
+            }))
+            .send()
+            .map_err(SocialError::Network)?;
+        Self::check(response)
+    }
+
+    pub fn send_channel_message(
+        &self,
+        token: &str,
+        channel_id: &str,
+        user_id: &str,
+        content: &str,
+    ) -> Result<Vec<ChannelMessage>, SocialError> {
+        let clean = content.trim();
+        if clean.is_empty() {
+            return Ok(self.load_channel_messages(token, channel_id)?);
+        }
+        self.insert_channel_message(token, channel_id, user_id, clean)?;
+        self.load_channel_messages(token, channel_id)
+    }
+
+    pub fn upload_channel_attachment(
+        &self,
+        token: &str,
+        channel_id: &str,
+        user_id: &str,
+        file_path: &std::path::Path,
+        caption: &str,
+    ) -> Result<Vec<ChannelMessage>, SocialError> {
+        const MAX_BYTES: u64 = 50 * 1024 * 1024;
+        const PREFIX: &str = "PG_MEDIA_V1:";
+
+        let metadata = std::fs::metadata(file_path)
+            .map_err(|error| SocialError::File(error.to_string()))?;
+        if metadata.len() == 0 {
+            return Err(SocialError::File("O arquivo está vazio.".to_string()));
+        }
+        if metadata.len() > MAX_BYTES {
+            return Err(SocialError::File("O arquivo ultrapassa o limite de 50 MB.".to_string()));
+        }
+
+        let extension = file_path.extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mime_type = match extension.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            "png" => "image/png",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            "mp4" => "video/mp4",
+            "webm" => "video/webm",
+            "mov" => "video/quicktime",
+            "mkv" => "video/x-matroska",
+            _ => return Err(SocialError::File("Formato não suportado. Use JPG, PNG, WEBP, GIF, MP4, WEBM, MOV ou MKV.".to_string())),
+        };
+
+        let original_name = file_path.file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("media-file");
+        let safe_name = original_name.chars()
+            .map(|character| if character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-') { character } else { '-' })
+            .collect::<String>();
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let object_path = format!(
+            "channels/{channel_id}/{user_id}-{timestamp}-{}",
+            if safe_name.is_empty() { "media-file" } else { &safe_name }
+        );
+
+        let bytes = std::fs::read(file_path)
+            .map_err(|error| SocialError::File(error.to_string()))?;
+        let upload_url = self.storage_object_url("", "chat-media", &object_path)?;
+        let upload_response = self.http
+            .post(upload_url)
+            .header("apikey", &self.publishable_key)
+            .bearer_auth(token)
+            .header("Content-Type", mime_type)
+            .header("x-upsert", "false")
+            .body(bytes)
+            .send()
+            .map_err(SocialError::Network)?;
+        Self::check(upload_response)?;
+
+        let content = format!("{}{}", PREFIX, serde_json::json!({
+            "text": caption.trim(),
+            "attachment": {
+                "path": object_path,
+                "name": original_name,
+                "mimeType": mime_type,
+                "size": metadata.len(),
+            }
+        }));
+        self.insert_channel_message(token, channel_id, user_id, &content)?;
+        self.load_channel_messages(token, channel_id)
     }
 
     pub fn load_friendships(
