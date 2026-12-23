@@ -1,6 +1,6 @@
 use gpui::{
     App, AssetSource, Bounds, Context, Render, SharedString, Window, WindowBounds, WindowOptions,
-    div, img, prelude::*, px, rgb, size,
+    div, img, prelude::*, px, rgb, size, PathPromptOptions,
 };
 use gpui_platform::application;
 mod theme;
@@ -8,18 +8,25 @@ use theme::{AppearanceMode, AppearanceSettings, Colors, ThemePreset};
 use futures::{FutureExt as _, TryStreamExt as _, future::BoxFuture};
 use futures_lite::io::AsyncReadExt as _;
 use gpui_kit::http_client::{AsyncBody, HttpClient, RedirectPolicy, Request, Response, Url, http::HeaderValue};
-use gpui_kit::base::input::{Input, InputEditorStyle, InputState};
+use gpui_kit::base::input::{Input, InputEditorStyle, InputEvent, InputState};
 use gpui_kit::assets::{Assets as ComponentAssets, IconName as AssetIconName, icon_assets};
 use gpui_kit::component::{Icon, IconName as ComponentIconName, Sizable as _};
 use playnory_native_core::{
     auth::SupabaseAuthClient,
     playnory_auth_session::{ActiveSession, AuthSessionManager, SignUpOutcome},
-    social::{Community, CommunityChannel, Friendship, SocialProfile, SupabaseSocialClient},
+    social::{ChannelMessage, Community, CommunityChannel, Friendship, SocialProfile, SupabaseSocialClient},
     supabase_config::SupabaseConfig,
 };
 use std::{borrow::Cow, sync::{Arc, LazyLock}};
 
 icon_assets!(PlaynoryExtraIcons, [MessageCircle, Sparkles, Crosshair, Film]);
+
+const CHAT_EMOJIS: [&str; 32] = [
+    "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣",
+    "😊", "😍", "🥰", "😘", "😎", "🤔", "😴", "😭",
+    "😡", "🤯", "🥳", "😱", "👍", "👎", "👏", "🙏",
+    "🔥", "💀", "❤️", "💙", "💜", "🎮", "🏆", "🚀",
+];
 
 struct PlaynoryAssets;
 
@@ -176,6 +183,14 @@ struct PlaynoryDesktop {
     community_channels: Vec<CommunityChannel>,
     community_channels_loading: bool,
     community_channels_feedback: Option<String>,
+    channel_messages: Vec<ChannelMessage>,
+    channel_messages_loading: bool,
+    channel_messages_feedback: Option<String>,
+    message_input: gpui::Entity<InputState>,
+    message_input_subscription: Option<gpui::Subscription>,
+    message_sending: bool,
+    media_uploading: bool,
+    emoji_picker_open: bool,
     notifications_open: bool,
     profile_open: bool,
     assistant_open: bool,
@@ -214,6 +229,7 @@ impl PlaynoryDesktop {
         let password_input = make_auth_input(window, cx, "Sua senha", true);
         let username_input = make_auth_input(window, cx, "Nome de jogador", false);
         let custom_accent_input = make_auth_input(window, cx, "Ex.: #E6E8EC", false);
+        let message_input = make_auth_input(window, cx, "Escreva uma mensagem...", false);
         let appearance = AppearanceSettings::load();
 
         let (auth_manager, auth_config_error) =
@@ -240,6 +256,14 @@ impl PlaynoryDesktop {
             community_channels: Vec::new(),
             community_channels_loading: false,
             community_channels_feedback: None,
+            channel_messages: Vec::new(),
+            channel_messages_loading: false,
+            channel_messages_feedback: None,
+            message_input,
+            message_input_subscription: None,
+            message_sending: false,
+            media_uploading: false,
+            emoji_picker_open: false,
             notifications_open: false,
             profile_open: false,
             assistant_open: false,
@@ -271,6 +295,16 @@ impl PlaynoryDesktop {
             communities_loading: false,
             communities_feedback: None,
         };
+
+        app.message_input_subscription = Some(cx.subscribe_in(
+            &app.message_input.clone(),
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
+                    this.send_channel_message(window, cx);
+                }
+            },
+        ));
 
         // Restaura automaticamente uma sessão salva no cofre seguro do Windows.
         if let Some(manager) = app.auth_manager.clone() {
@@ -488,6 +522,212 @@ impl PlaynoryDesktop {
                 cx.notify();
             });
         }).detach();
+    }
+
+    fn select_channel(&mut self, channel_id: String, cx: &mut Context<Self>) {
+        let is_voice = self.community_channels.iter()
+            .find(|channel| channel.id == channel_id)
+            .and_then(|channel| channel.channel_type.as_deref())
+            == Some("voice");
+        let changed = self.selected_channel.as_deref() != Some(channel_id.as_str());
+        self.selected_channel = Some(channel_id.clone());
+        self.emoji_picker_open = false;
+
+        if changed {
+            self.channel_messages.clear();
+            self.channel_messages_feedback = None;
+            if is_voice {
+                self.channel_messages_loading = false;
+            } else {
+                self.load_channel_messages(&channel_id, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn load_channel_messages(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        let Some(session) = self.auth_session.as_ref() else { return; };
+        let Some(client) = self.social_client.clone() else {
+            self.channel_messages_feedback = Some("O serviço de mensagens não está configurado.".to_string());
+            cx.notify();
+            return;
+        };
+
+        let token = session.access_token().to_string();
+        let channel_id = channel_id.to_string();
+        self.channel_messages_loading = true;
+        self.channel_messages_feedback = None;
+        cx.notify();
+
+        cx.spawn(async move |view, cx| {
+            let requested_channel = channel_id.clone();
+            let result = cx.background_spawn(async move {
+                client.load_channel_messages(&token, &channel_id)
+            }).await;
+
+            let _ = view.update(cx, |app, cx| {
+                if app.selected_channel.as_deref() != Some(requested_channel.as_str()) {
+                    return;
+                }
+                app.channel_messages_loading = false;
+                match result {
+                    Ok(messages) => {
+                        app.channel_messages = messages;
+                        app.channel_messages_feedback = None;
+                    }
+                    Err(error) => {
+                        app.channel_messages.clear();
+                        app.channel_messages_feedback = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn send_channel_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.message_sending || self.media_uploading { return; }
+        let content = self.message_input.read(cx).value().trim().to_string();
+        if content.is_empty() { return; }
+
+        let Some(channel_id) = self.selected_channel.clone() else {
+            self.channel_messages_feedback = Some("Escolha um canal de texto antes de enviar.".to_string());
+            cx.notify();
+            return;
+        };
+        if self.community_channels.iter()
+            .find(|channel| channel.id == channel_id)
+            .and_then(|channel| channel.channel_type.as_deref()) == Some("voice") {
+            return;
+        }
+        let Some(session) = self.auth_session.as_ref() else { return; };
+        let Some(user_id) = session.user().map(|user| user.id().to_string()) else { return; };
+        let Some(client) = self.social_client.clone() else {
+            self.channel_messages_feedback = Some("O serviço de mensagens não está configurado.".to_string());
+            cx.notify();
+            return;
+        };
+
+        let token = session.access_token().to_string();
+        let submitted_content = content.clone();
+        self.message_sending = true;
+        self.channel_messages_feedback = None;
+        self.emoji_picker_open = false;
+        cx.notify();
+
+        cx.spawn_in(window, async move |view, cx| {
+            let result = cx.background_spawn(async move {
+                client.send_channel_message(&token, &channel_id, &user_id, &content)
+            }).await;
+
+            let _ = view.update_in(cx, |app, window, cx| {
+                app.message_sending = false;
+                if app.selected_channel.as_deref() == Some(channel_id.as_str()) {
+                    match result {
+                        Ok(messages) => {
+                            app.channel_messages = messages;
+                            app.channel_messages_feedback = None;
+                            let input = app.message_input.clone();
+                            if input.read(cx).value() == submitted_content {
+                                input.update(cx, |state, cx| state.set_value("", window, cx));
+                            }
+                        }
+                        Err(error) => {
+                            app.channel_messages_feedback = Some(error.to_string());
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn pick_channel_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.message_sending || self.media_uploading { return; }
+        let Some(channel_id) = self.selected_channel.clone() else {
+            self.channel_messages_feedback = Some("Escolha um canal antes de anexar mídia.".to_string());
+            cx.notify();
+            return;
+        };
+        if self.community_channels.iter()
+            .find(|channel| channel.id == channel_id)
+            .and_then(|channel| channel.channel_type.as_deref()) == Some("voice") {
+            return;
+        }
+        let Some(session) = self.auth_session.as_ref() else { return; };
+        let Some(user_id) = session.user().map(|user| user.id().to_string()) else { return; };
+        let Some(client) = self.social_client.clone() else {
+            self.channel_messages_feedback = Some("O serviço de anexos não está configurado.".to_string());
+            cx.notify();
+            return;
+        };
+
+        let token = session.access_token().to_string();
+        let caption = self.message_input.read(cx).value().to_string();
+        let paths_receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Selecionar foto, GIF ou vídeo".into()),
+        });
+
+        self.media_uploading = true;
+        self.channel_messages_feedback = None;
+        self.emoji_picker_open = false;
+        cx.notify();
+
+        cx.spawn_in(window, async move |view, cx| {
+            let file_path = match paths_receiver.await {
+                Ok(Ok(Some(mut paths))) => paths.pop(),
+                _ => None,
+            };
+
+            let Some(file_path) = file_path else {
+                let _ = view.update_in(cx, |app, _, cx| {
+                    app.media_uploading = false;
+                    cx.notify();
+                });
+                return;
+            };
+
+            let upload_caption = caption.clone();
+            let result = cx.background_spawn(async move {
+                client.upload_channel_attachment(
+                    &token,
+                    &channel_id,
+                    &user_id,
+                    &file_path,
+                    &upload_caption,
+                )
+            }).await;
+
+            let _ = view.update_in(cx, |app, window, cx| {
+                app.media_uploading = false;
+                if app.selected_channel.as_deref() == Some(channel_id.as_str()) {
+                    match result {
+                        Ok(messages) => {
+                            app.channel_messages = messages;
+                            app.channel_messages_feedback = None;
+                            let input = app.message_input.clone();
+                            if input.read(cx).value() == caption {
+                                input.update(cx, |state, cx| state.set_value("", window, cx));
+                            }
+                        }
+                        Err(error) => app.channel_messages_feedback = Some(error.to_string()),
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn append_chat_emoji(&mut self, emoji: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.message_input.read(cx).value().to_string();
+        self.message_input.update(cx, |state, cx| {
+            state.replace_all(format!("{current}{emoji}"), window, cx);
+        });
+        self.emoji_picker_open = false;
+        cx.notify();
     }
 
     fn submit_auth(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
