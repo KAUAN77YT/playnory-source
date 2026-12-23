@@ -586,6 +586,7 @@ async fn start_system_audio_capture(room: &Room) -> Result<SystemAudioCaptureHan
             use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, initialize_mta};
 
             let _ = initialize_mta();
+            let mut ready_tx = Some(ready_tx);
             let result = (|| -> Result<(), String> {
                 let enumerator = DeviceEnumerator::new().map_err(|error| error.to_string())?;
                 let device = enumerator.get_default_device(Direction::Render).map_err(|error| error.to_string())?;
@@ -616,7 +617,9 @@ async fn start_system_audio_capture(room: &Room) -> Result<SystemAudioCaptureHan
                 let event = audio_client.set_get_eventhandle().map_err(|error| error.to_string())?;
                 let capture = audio_client.get_audiocaptureclient().map_err(|error| error.to_string())?;
                 audio_client.start_stream().map_err(|error| error.to_string())?;
-                let _ = ready_tx.send(Ok(()));
+                if let Some(ready) = ready_tx.take() {
+                    let _ = ready.send(Ok(()));
+                }
 
                 let input_frames = (sample_rate as usize / 100).max(1);
                 let bytes_per_packet = input_frames * block_align;
@@ -647,7 +650,9 @@ async fn start_system_audio_capture(room: &Room) -> Result<SystemAudioCaptureHan
             })();
 
             if let Err(error) = result {
-                let _ = ready_tx.send(Err(error));
+                if let Some(ready) = ready_tx.take() {
+                    let _ = ready.send(Err(error));
+                }
             }
         })
         .map_err(|error| format!("Não foi possível iniciar a captura de áudio do dispositivo: {error}"))?;
