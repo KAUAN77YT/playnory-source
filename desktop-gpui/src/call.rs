@@ -288,6 +288,10 @@ async fn run_call(
                             if let Some(handle) = camera_capture.take() {
                                 handle.stop();
                                 let _ = room.local_participant().unpublish_track(&handle.publication.sid()).await;
+                                let _ = events.send(CallEvent::VideoTrackRemoved {
+                                    identity: room.local_participant().identity().to_string(),
+                                    source: CallVideoSource::Camera,
+                                });
                             }
                             let _ = events.send(CallEvent::CameraChanged(false));
                             publish_participants(&room, &display_name, microphone_enabled, &events);
@@ -313,6 +317,10 @@ async fn run_call(
                                 if let Some(audio_publication) = handle.audio_publication.as_ref() {
                                     let _ = room.local_participant().unpublish_track(&audio_publication.sid()).await;
                                 }
+                                let _ = events.send(CallEvent::VideoTrackRemoved {
+                                    identity: room.local_participant().identity().to_string(),
+                                    source: CallVideoSource::Screen,
+                                });
                             }
                             let _ = events.send(CallEvent::ScreenShareChanged(false));
                             publish_participants(&room, &display_name, microphone_enabled, &events);
@@ -340,6 +348,9 @@ async fn run_call(
                                 source,
                                 events.clone(),
                             );
+                        }
+                        if deafened {
+                            set_remote_audio_enabled(&room, false);
                         }
                         publish_participants(&room, &display_name, microphone_enabled, &events);
                     }
@@ -374,9 +385,14 @@ async fn run_call(
 
     if let Some(handle) = camera_capture.take() {
         handle.stop();
+        let _ = room.local_participant().unpublish_track(&handle.publication.sid()).await;
     }
     if let Some(handle) = screen_capture.take() {
         handle.stop();
+        let _ = room.local_participant().unpublish_track(&handle.publication.sid()).await;
+        if let Some(audio_publication) = handle.audio_publication.as_ref() {
+            let _ = room.local_participant().unpublish_track(&audio_publication.sid()).await;
+        }
     }
     let _ = room.close().await;
     drop(platform_audio);
