@@ -1,5 +1,5 @@
 mod call;
-use call::{CallController, CallEvent, CallParticipant, CallVideoSource};
+use call::{CallCaptureSource, CallController, CallEvent, CallParticipant, CallVideoSource};
 
 use gpui::{
     App, AssetSource, Bounds, Context, Image, ImageFormat, Render, ScrollHandle, SharedString, Window, WindowBounds, WindowOptions,
@@ -259,6 +259,9 @@ struct PlaynoryDesktop {
     call_share_options_open: bool,
     call_share_quality: String,
     call_capture_window: bool,
+    call_capture_sources: Vec<CallCaptureSource>,
+    call_capture_sources_loading: bool,
+    call_selected_source_id: Option<u64>,
     call_share_audio_enabled: bool,
     call_video_frames: HashMap<String, Arc<Image>>,
 }
@@ -363,6 +366,9 @@ impl PlaynoryDesktop {
             call_share_options_open: false,
             call_share_quality: "720p30".to_string(),
             call_capture_window: false,
+            call_capture_sources: Vec::new(),
+            call_capture_sources_loading: false,
+            call_selected_source_id: None,
             call_share_audio_enabled: false,
             call_video_frames: HashMap::new(),
         };
@@ -767,6 +773,26 @@ impl PlaynoryDesktop {
                         CallEvent::Participants(participants) => {
                             app.call_participants = participants;
                         }
+                        CallEvent::CaptureSources { capture_window, sources } => {
+                            app.call_capture_sources_loading = false;
+                            app.call_capture_window = capture_window;
+                            app.call_capture_sources = sources;
+                            if !app.call_capture_sources.iter().any(|source| {
+                                Some(source.id) == app.call_selected_source_id
+                            }) {
+                                app.call_selected_source_id =
+                                    app.call_capture_sources.first().map(|source| source.id);
+                            }
+                            if app.call_capture_sources.is_empty() {
+                                app.call_notice = Some(if capture_window {
+                                    "Não encontrei janelas disponíveis para compartilhar.".to_string()
+                                } else {
+                                    "Não encontrei telas disponíveis para compartilhar.".to_string()
+                                });
+                            } else {
+                                app.call_notice = None;
+                            }
+                        }
                         CallEvent::MicrophoneChanged(enabled) => {
                             app.call_microphone_enabled = enabled;
                         }
@@ -814,6 +840,9 @@ impl PlaynoryDesktop {
                             app.call_camera_enabled = false;
                             app.call_screen_share_enabled = false;
                             app.call_share_options_open = false;
+                            app.call_capture_sources.clear();
+                            app.call_capture_sources_loading = false;
+                            app.call_selected_source_id = None;
                             app.call_participants.clear();
                             app.call_video_frames.clear();
                             app.call_notice = Some(message);
@@ -851,12 +880,24 @@ impl PlaynoryDesktop {
         }
     }
 
+    fn load_call_capture_sources(&mut self, capture_window: bool, cx: &mut Context<Self>) {
+        if let Some(controller) = self.call_controller.as_ref() {
+            self.call_capture_window = capture_window;
+            self.call_capture_sources.clear();
+            self.call_selected_source_id = None;
+            self.call_capture_sources_loading = true;
+            controller.list_capture_sources(capture_window);
+            cx.notify();
+        }
+    }
+
     fn set_call_screen_share(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if let Some(controller) = self.call_controller.as_ref() {
             controller.set_screen_share(
                 enabled,
                 self.call_share_quality.clone(),
                 self.call_capture_window,
+                self.call_selected_source_id,
                 self.call_share_audio_enabled,
             );
             self.call_notice = Some(if enabled {
@@ -1739,7 +1780,11 @@ impl PlaynoryDesktop {
                                 this.set_call_screen_share(false, cx);
                             } else {
                                 this.call_share_options_open = !this.call_share_options_open;
-                                cx.notify();
+                                if (this.call_share_options_open) {
+                                    this.load_call_capture_sources(this.call_capture_window, cx);
+                                } else {
+                                    cx.notify();
+                                }
                             }
                         })))
                         .child(call_control(
@@ -1858,9 +1903,50 @@ impl PlaynoryDesktop {
                             self.call_capture_window,
                             colors,
                         ).on_click(cx.listener(|this, _, _, cx| {
-                            this.call_capture_window = !this.call_capture_window;
-                            cx.notify();
+                            let capture_window = !this.call_capture_window;
+                            this.load_call_capture_sources(capture_window, cx);
                         }))))
+                    .child(div().flex().flex_col().gap_2()
+                        .child(div().flex().items_center().justify_between()
+                            .child(div().text_sm().text_color(rgb(colors.text)).child(
+                                if self.call_capture_window { "Janelas disponíveis" } else { "Telas disponíveis" }
+                            ))
+                            .child(div().text_xs().text_color(rgb(colors.muted)).child(
+                                if self.call_capture_sources_loading { "Buscando..." } else { format!("{} disponíveis", self.call_capture_sources.len()) }
+                            )))
+                        .when(self.call_capture_sources.is_empty(), |this| this.child(
+                            div().p_3().rounded_md().bg(rgb(colors.card))
+                                .text_xs().text_color(rgb(colors.muted))
+                                .child(if self.call_capture_sources_loading {
+                                    "Buscando telas e janelas do Windows..."
+                                } else {
+                                    "Nenhuma origem encontrada. Atualize a lista."
+                                })
+                        )));
+                for source in &self.call_capture_sources {
+                    let source_id = source.id;
+                    let source_title = source.title.clone();
+                    let selected = self.call_selected_source_id == Some(source_id);
+                    settings = settings.child(
+                        div().id(format!("call-capture-source-{source_id}"))
+                            .w_full().px_3().py_2().rounded_md().border_1()
+                            .border_color(rgb(if selected { colors.accent } else { colors.border }))
+                            .bg(rgb(if selected { colors.active } else { colors.card }))
+                            .hover(|style| style.bg(rgb(colors.hover)))
+                            .cursor_pointer().flex().items_center().justify_between()
+                            .child(div().flex().flex_col().gap_1()
+                                .child(div().text_sm().text_color(rgb(colors.text)).child(source_title))
+                                .child(div().text_xs().text_color(rgb(colors.muted))
+                                    .child(if self.call_capture_window { "Janela de aplicativo" } else { "Monitor" })))
+                            .child(div().text_xs().text_color(rgb(if selected { colors.accent } else { colors.muted }))
+                                .child(if selected { "SELECIONADA" } else { "Selecionar" }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.call_selected_source_id = Some(source_id);
+                                this.call_notice = None;
+                                cx.notify();
+                            }))
+                    );
+                }
                     .child(primary_action("Iniciar transmissão", "start-screen-share", colors)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.set_call_screen_share(true, cx);
