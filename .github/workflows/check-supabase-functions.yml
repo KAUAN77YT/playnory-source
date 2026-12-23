@@ -1,0 +1,37 @@
+name: Supabase Edge Function Check
+
+on:
+  push:
+    branches:
+      - main
+      - playnory-2.0-gpui
+    paths:
+      - "supabase/functions/livekit-token/**"
+      - ".github/workflows/check-supabase-functions.yml"
+  pull_request:
+    branches:
+      - main
+      - playnory-2.0-gpui
+    paths:
+      - "supabase/functions/livekit-token/**"
+      - ".github/workflows/check-supabase-functions.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check-livekit-token:
+    name: Validate LiveKit token function
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Type-check Edge Function
+        run: deno check supabase/functions/livekit-token/index.ts
