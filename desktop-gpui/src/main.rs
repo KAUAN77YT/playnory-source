@@ -1158,7 +1158,7 @@ impl PlaynoryDesktop {
         div().w(px(292.0)).h_full().min_h(px(0.0)).overflow_hidden()
             .flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
             .child(section_heading("Canais", &community_name, colors))
-            .child(div().flex_1().min_h(px(0.0)).overflow_y_scroll()
+            .child(div().flex_1().min_h(px(0.0)).overflow_y_scrollbar()
                 .flex().flex_col().gap_3()
                 .child(small_label("CANAIS DE TEXTO", colors))
                 .child(text_channels)
@@ -1400,7 +1400,7 @@ impl PlaynoryDesktop {
                 .child(div().text_sm().text_color(rgb(colors.muted)).child("Envie a primeira mensagem neste canal.")));
         } else {
             let mut messages = div().id("community-message-history")
-                .flex_1().min_h(px(0.0)).overflow_y_scroll()
+                .flex_1().min_h(px(0.0)).overflow_y_scrollbar()
                 .flex().flex_col().gap_3();
             for message in &self.channel_messages {
                 let username = message.profile.as_ref()
@@ -1579,7 +1579,7 @@ impl Render for PlaynoryDesktop {
 
         if self.assistant_open {
             let mut assistant_messages = div().id("assistant-chat-history")
-                .flex_1().min_h(px(0.0)).overflow_y_scroll()
+                .flex_1().min_h(px(0.0)).overflow_y_scrollbar()
                 .track_scroll(&self.assistant_scroll_handle)
                 .flex().flex_col().gap_2().p_2();
             for message in &self.assistant_messages {
