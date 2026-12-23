@@ -855,7 +855,8 @@ impl Render for PlaynoryDesktop {
                             this.appearance.save();
                             this.appearance_feedback = Some("Aparência original restaurada.".to_string());
                             cx.notify();
-                        })));
+                        }))));
+
             }
             if let Some(message) = self.appearance_feedback.as_ref() {
                 profile_card = profile_card.child(feedback_text(message.clone(), colors));
