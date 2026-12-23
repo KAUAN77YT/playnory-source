@@ -800,22 +800,25 @@ async fn start_screen_capture(
                 } else {
                     buffer
                 };
+                let preview = if last_preview.elapsed() >= Duration::from_millis(180) {
+                    last_preview = Instant::now();
+                    i420_to_jpeg(&output)
+                } else {
+                    None
+                };
                 let video_frame = VideoFrame {
                     rotation: VideoRotation::VideoRotation0,
                     timestamp_us: 0,
                     frame_metadata: None,
-                    buffer: output.clone(),
+                    buffer: output,
                 };
                 frame_source.capture_frame(&video_frame);
-                if last_preview.elapsed() >= Duration::from_millis(180) {
-                    last_preview = Instant::now();
-                    if let Some(jpeg) = i420_to_jpeg(&output) {
-                        let _ = preview_events.send(CallEvent::VideoFrame {
-                            identity: local_identity.clone(),
-                            source: CallVideoSource::Screen,
-                            jpeg,
-                        });
-                    }
+                if let Some(jpeg) = preview {
+                    let _ = preview_events.send(CallEvent::VideoFrame {
+                        identity: local_identity.clone(),
+                        source: CallVideoSource::Screen,
+                        jpeg,
+                    });
                 }
             });
 
@@ -913,22 +916,25 @@ async fn start_camera_capture(
                             1280,
                             720,
                         ) {
+                            let preview = if last_preview.elapsed() >= Duration::from_millis(180) {
+                                last_preview = Instant::now();
+                                i420_to_jpeg(&buffer)
+                            } else {
+                                None
+                            };
                             let video_frame = VideoFrame {
                                 rotation: VideoRotation::VideoRotation0,
                                 timestamp_us: 0,
                                 frame_metadata: None,
-                                buffer: buffer.clone(),
+                                buffer,
                             };
                             source_thread.capture_frame(&video_frame);
-                            if last_preview.elapsed() >= Duration::from_millis(180) {
-                                last_preview = Instant::now();
-                                if let Some(jpeg) = i420_to_jpeg(&buffer) {
-                                    let _ = preview_events.send(CallEvent::VideoFrame {
-                                        identity: local_identity.clone(),
-                                        source: CallVideoSource::Camera,
-                                        jpeg,
-                                    });
-                                }
+                            if let Some(jpeg) = preview {
+                                let _ = preview_events.send(CallEvent::VideoFrame {
+                                    identity: local_identity.clone(),
+                                    source: CallVideoSource::Camera,
+                                    jpeg,
+                                });
                             }
                         }
                     }
