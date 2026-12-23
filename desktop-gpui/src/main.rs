@@ -1,3 +1,6 @@
+mod call;
+use call::{CallController, CallEvent, CallParticipant};
+
 use gpui::{
     App, AssetSource, Bounds, Context, Render, ScrollHandle, SharedString, Window, WindowBounds, WindowOptions,
     div, img, prelude::*, px, rgb, size, PathPromptOptions,
@@ -241,6 +244,16 @@ struct PlaynoryDesktop {
     active_community: Option<String>,
     communities_loading: bool,
     communities_feedback: Option<String>,
+    call_controller: Option<CallController>,
+    call_connecting: bool,
+    call_connected: bool,
+    call_microphone_enabled: bool,
+    call_deafened: bool,
+    call_participants: Vec<CallParticipant>,
+    call_seconds: u64,
+    call_notice: Option<String>,
+    call_participants_open: bool,
+    call_hand_raised: bool,
 }
 
 impl PlaynoryDesktop {
@@ -328,6 +341,16 @@ impl PlaynoryDesktop {
             active_community: None,
             communities_loading: false,
             communities_feedback: None,
+            call_controller: None,
+            call_connecting: false,
+            call_connected: false,
+            call_microphone_enabled: false,
+            call_deafened: false,
+            call_participants: Vec::new(),
+            call_seconds: 0,
+            call_notice: None,
+            call_participants_open: true,
+            call_hand_raised: false,
         };
 
         let message_input_for_events = app.message_input.clone();
@@ -653,6 +676,146 @@ impl PlaynoryDesktop {
         }).detach();
     }
 
+
+    fn join_call(&mut self, cx: &mut Context<Self>) {
+        if self.call_connecting || self.call_connected {
+            return;
+        }
+
+        let Some(community_id) = self.active_community.clone() else {
+            self.call_notice = Some("Selecione uma comunidade antes de entrar na call.".to_string());
+            cx.notify();
+            return;
+        };
+        let is_voice_channel = self.selected_channel.as_deref()
+            .and_then(|channel_id| self.community_channels.iter().find(|channel| channel.id == channel_id))
+            .and_then(|channel| channel.channel_type.as_deref()) == Some("voice");
+        if !is_voice_channel {
+            self.call_notice = Some("Selecione um canal de voz para iniciar a chamada.".to_string());
+            cx.notify();
+            return;
+        }
+
+        let Some(session) = self.auth_session.as_ref() else {
+            self.call_notice = Some("Sua sessão expirou. Entre novamente na Playnory.".to_string());
+            cx.notify();
+            return;
+        };
+        let Some(config) = SupabaseConfig::from_build_environment() else {
+            self.call_notice = Some("A configuração do Supabase não está disponível.".to_string());
+            cx.notify();
+            return;
+        };
+        let livekit_url = std::env::var("PLAYNORY_LIVEKIT_URL")
+            .or_else(|_| std::env::var("VITE_LIVEKIT_URL"))
+            .ok()
+            .or_else(|| option_env!("PLAYNORY_LIVEKIT_URL").map(str::to_string))
+            .or_else(|| option_env!("VITE_LIVEKIT_URL").map(str::to_string));
+        let Some(livekit_url) = livekit_url.filter(|value| !value.trim().is_empty()) else {
+            self.call_notice = Some("Endereço do LiveKit não configurado. Defina PLAYNORY_LIVEKIT_URL no ambiente antes de iniciar o app.".to_string());
+            cx.notify();
+            return;
+        };
+
+        let access_token = session.access_token().to_string();
+        let display_name = self.current_profile.as_ref()
+            .map(|profile| profile.username.clone())
+            .unwrap_or_else(|| "Jogador".to_string());
+        let room_name = format!("community-{community_id}");
+
+        let (controller, mut event_rx) = CallController::start(
+            config.project_url().to_string(),
+            config.publishable_key().to_string(),
+            access_token,
+            livekit_url,
+            room_name,
+            display_name,
+        );
+        self.call_controller = Some(controller);
+        self.call_connecting = true;
+        self.call_notice = Some("Conectando à sala segura...".to_string());
+        self.call_seconds = 0;
+        self.call_participants.clear();
+        cx.notify();
+
+        cx.spawn(async move |view, cx| {
+            while let Some(event) = event_rx.recv().await {
+                let _ = view.update(cx, |app, cx| {
+                    match event {
+                        CallEvent::Connected => {
+                            app.call_connecting = false;
+                            app.call_connected = true;
+                            app.call_microphone_enabled = false;
+                            app.call_deafened = false;
+                            app.call_seconds = 0;
+                            app.call_notice = Some("Você entrou na chamada.".to_string());
+                        }
+                        CallEvent::Participants(participants) => {
+                            app.call_participants = participants;
+                        }
+                        CallEvent::MicrophoneChanged(enabled) => {
+                            app.call_microphone_enabled = enabled;
+                        }
+                        CallEvent::DeafenedChanged(deafened) => {
+                            app.call_deafened = deafened;
+                        }
+                        CallEvent::Tick(seconds) => {
+                            app.call_seconds = seconds;
+                        }
+                        CallEvent::Notice(message) => {
+                            app.call_notice = Some(message);
+                        }
+                        CallEvent::Failed(message) => {
+                            app.call_connecting = false;
+                            app.call_connected = false;
+                            app.call_controller = None;
+                            app.call_microphone_enabled = false;
+                            app.call_deafened = false;
+                            app.call_participants.clear();
+                            app.call_notice = Some(message);
+                        }
+                        CallEvent::Disconnected => {
+                            app.call_connecting = false;
+                            app.call_connected = false;
+                            app.call_controller = None;
+                            app.call_microphone_enabled = false;
+                            app.call_deafened = false;
+                            app.call_hand_raised = false;
+                            app.call_participants.clear();
+                            app.call_seconds = 0;
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        }).detach();
+    }
+
+    fn leave_call(&mut self, cx: &mut Context<Self>) {
+        if let Some(controller) = self.call_controller.as_ref() {
+            controller.leave();
+            self.call_notice = Some("Encerrando a chamada...".to_string());
+            cx.notify();
+        }
+    }
+
+    fn set_call_microphone(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Some(controller) = self.call_controller.as_ref() {
+            controller.set_microphone(enabled);
+            self.call_microphone_enabled = enabled;
+            self.call_notice = None;
+            cx.notify();
+        }
+    }
+
+    fn set_call_deafened(&mut self, deafened: bool, cx: &mut Context<Self>) {
+        if let Some(controller) = self.call_controller.as_ref() {
+            controller.set_deafened(deafened);
+            self.call_deafened = deafened;
+            self.call_notice = None;
+            cx.notify();
+        }
+    }
 
     fn send_assistant_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw_message = self.assistant_input.read(cx).value().to_string();
@@ -1344,6 +1507,218 @@ impl PlaynoryDesktop {
                 .child(info_card("Anotações da partida", "Registre boas jogadas, decisões e pontos de melhoria.", colors)))
     }
 
+    fn render_call_content(
+        &self,
+        colors: Colors,
+        community_name: String,
+        channel_name: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let participant_count = self.call_participants.len().max(if self.call_connected { 1 } else { 0 });
+        let elapsed = format_call_time(self.call_seconds);
+        let mut stage = div().flex_1().min_h(px(0.0)).overflow_hidden()
+            .flex().flex_col().gap_3().p_4()
+            .rounded_lg().border_1().border_color(rgb(colors.border))
+            .bg(rgb(0x0C0E12));
+
+        if self.call_connected {
+            let mut participant_tiles = div().flex_1().min_h(px(0.0)).overflow_y_scrollbar()
+                .flex().flex_wrap().items_center().justify_center().gap_3().p_3();
+            for (index, participant) in self.call_participants.iter().enumerate() {
+                let initial = participant.name.chars().next().unwrap_or('J').to_uppercase().to_string();
+                let speaking = participant.is_speaking;
+                let state_text = if participant.sharing_screen {
+                    "Transmitindo tela"
+                } else if participant.camera_enabled {
+                    "Câmera ativa"
+                } else if participant.microphone_muted {
+                    "Microfone desligado"
+                } else if speaking {
+                    "Falando agora"
+                } else {
+                    "Conectado"
+                };
+                let role_text = if participant.is_local { "VOCÊ" } else { "PARTICIPANTE" };
+                participant_tiles = participant_tiles.child(
+                    div().id(format!("call-tile-{}-{index}", participant.identity))
+                        .w(px(220.0)).h(px(210.0)).flex_none()
+                        .flex().flex_col().items_center().justify_center().gap_3()
+                        .rounded_lg().border_1()
+                        .border_color(rgb(if speaking { colors.accent } else { colors.border }))
+                        .bg(rgb(if speaking { 0x191D24 } else { 0x14171D }))
+                        .child(div().px_2().py_1().rounded_full()
+                            .bg(rgb(if participant.is_local { colors.active } else { colors.card }))
+                            .text_xs().text_color(rgb(colors.muted)).child(role_text))
+                        .child(div().w(px(76.0)).h(px(76.0)).rounded_full()
+                            .border_2().border_color(rgb(if speaking { colors.accent } else { colors.border }))
+                            .bg(rgb(if speaking { colors.active } else { 0x222630 }))
+                            .flex().items_center().justify_center()
+                            .text_2xl().text_color(rgb(colors.text)).child(initial))
+                        .child(div().flex().flex_col().items_center().gap_1()
+                            .child(div().text_sm().text_color(rgb(colors.text)).child(participant.name.clone()))
+                            .child(div().text_xs().text_color(rgb(if speaking { colors.accent } else { colors.muted }))
+                                .child(state_text)))
+                        .child(div().flex().items_center().gap_2()
+                            .child(div().px_2().py_1().rounded_md().bg(rgb(colors.card))
+                                .text_xs().text_color(rgb(if participant.microphone_muted { 0xE4A49A } else { colors.muted }))
+                                .child(if participant.microphone_muted { "MIC OFF" } else { "MIC ON" }))
+                            .child(div().px_2().py_1().rounded_md().bg(rgb(colors.card))
+                                .text_xs().text_color(rgb(colors.muted))
+                                .child(if participant.sharing_screen { "AO VIVO" } else { "ÁUDIO" })))
+                );
+            }
+
+            let mut participants_panel = div().w(px(238.0)).flex_none().min_h(px(0.0))
+                .flex().flex_col().gap_3().p_3().rounded_lg()
+                .border_1().border_color(rgb(colors.border)).bg(rgb(0x12151A))
+                .child(div().flex().items_center().justify_between()
+                    .child(div().flex().flex_col().gap_1()
+                        .child(div().text_sm().text_color(rgb(colors.text)).child("Na chamada"))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child(format!("{participant_count} participantes"))))
+                    .child(div().px_2().py_1().rounded_md().bg(rgb(0x1D2824))
+                        .text_xs().text_color(rgb(0x9DD5B6)).child("AO VIVO")));
+            for participant in &self.call_participants {
+                let initial = participant.name.chars().next().unwrap_or('J').to_uppercase().to_string();
+                participants_panel = participants_panel.child(
+                    div().flex().items_center().gap_2().p_2().rounded_md()
+                        .bg(rgb(if participant.is_speaking { colors.active } else { colors.card }))
+                        .child(div().w(px(34.0)).h(px(34.0)).rounded_full()
+                            .bg(rgb(0x252A33)).flex().items_center().justify_center()
+                            .text_sm().text_color(rgb(colors.text)).child(initial))
+                        .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_1()
+                            .child(div().text_sm().text_color(rgb(colors.text)).child(participant.name.clone()))
+                            .child(div().text_xs().text_color(rgb(colors.muted))
+                                .child(if participant.is_local { "Sua conta" } else if participant.is_speaking { "Falando agora" } else { "Na sala" })))
+                        .child(div().text_xs().text_color(rgb(if participant.microphone_muted { 0xE4A49A } else { colors.muted }))
+                            .child(if participant.microphone_muted { "×" } else { "●" }))
+                );
+            }
+
+            stage = stage
+                .child(div().flex_none().flex().items_center().justify_between()
+                    .child(div().flex().items_center().gap_3()
+                        .child(div().w(px(9.0)).h(px(9.0)).rounded_full().bg(rgb(0x78C69A)))
+                        .child(div().flex().flex_col().gap_1()
+                            .child(div().text_sm().text_color(rgb(colors.text)).child(format!("{community_name} · {channel_name}")))
+                            .child(div().text_xs().text_color(rgb(colors.muted)).child("Chamada de voz protegida pelo LiveKit"))))
+                    .child(div().flex().items_center().gap_2()
+                        .child(div().px_3().py_2().rounded_md().bg(rgb(colors.card)).border_1().border_color(rgb(colors.border))
+                            .text_xs().text_color(rgb(colors.text)).child(format!("◷  {elapsed}")))
+                        .child(div().px_3().py_2().rounded_md().bg(rgb(0x1D2824))
+                            .text_xs().text_color(rgb(0x9DD5B6)).child("CONECTADO"))))
+                .child(div().flex_1().min_h(px(0.0)).flex().gap_3()
+                    .child(div().flex_1().min_w(px(0.0)).min_h(px(0.0))
+                        .rounded_lg().border_1().border_color(rgb(colors.border))
+                        .bg(rgb(0x0A0B0E))
+                        .flex().items_center().justify_center()
+                        .child(participant_tiles))
+                    .when(self.call_participants_open, |this| this.child(participants_panel)))
+                .child(div().flex_none().w_full().flex().items_center().justify_center()
+                    .child(div().flex().items_center().gap_2().p_2()
+                        .rounded_lg().border_1().border_color(rgb(colors.border))
+                        .bg(rgb(0x171A20))
+                        .child(call_control(
+                            if self.call_microphone_enabled { "Microfone" } else { "Ativar mic" },
+                            if self.call_microphone_enabled { "MIC ON" } else { "MIC OFF" },
+                            "call-mic-toggle",
+                            self.call_microphone_enabled,
+                            false,
+                            colors,
+                            cx,
+                        ).on_click(cx.listener(|this, _, _, cx| {
+                            let enabled = !this.call_microphone_enabled;
+                            this.set_call_microphone(enabled, cx);
+                        })))
+                        .child(call_control(
+                            if self.call_deafened { "Ouvir" } else { "Ensurdecer" },
+                            if self.call_deafened { "OUVIR" } else { "MUDO" },
+                            "call-deafen-toggle",
+                            self.call_deafened,
+                            false,
+                            colors,
+                            cx,
+                        ).on_click(cx.listener(|this, _, _, cx| {
+                            let deafened = !this.call_deafened;
+                            this.set_call_deafened(deafened, cx);
+                        })))
+                        .child(call_control(
+                            "Participantes",
+                            "PESSOAS",
+                            "call-participants-toggle",
+                            self.call_participants_open,
+                            false,
+                            colors,
+                            cx,
+                        ).on_click(cx.listener(|this, _, _, cx| {
+                            this.call_participants_open = !this.call_participants_open;
+                            cx.notify();
+                        })))
+                        .child(call_control(
+                            if self.call_hand_raised { "Abaixar mão" } else { "Levantar mão" },
+                            if self.call_hand_raised { "MÃO ↓" } else { "MÃO ↑" },
+                            "call-hand-toggle",
+                            self.call_hand_raised,
+                            false,
+                            colors,
+                            cx,
+                        ).on_click(cx.listener(|this, _, _, cx| {
+                            this.call_hand_raised = !this.call_hand_raised;
+                            this.call_notice = Some(if this.call_hand_raised {
+                                "Você levantou a mão.".to_string()
+                            } else {
+                                "Você abaixou a mão.".to_string()
+                            });
+                            cx.notify();
+                        })))
+                        .child(call_control(
+                            "Sair da call",
+                            "SAIR",
+                            "call-leave",
+                            false,
+                            true,
+                            colors,
+                            cx,
+                        ).on_click(cx.listener(|this, _, _, cx| this.leave_call(cx)))))
+                );
+        } else {
+            stage = stage
+                .child(div().flex_none().flex().items_center().justify_between()
+                    .child(div().flex().items_center().gap_3()
+                        .child(div().w(px(10.0)).h(px(10.0)).rounded_full().bg(rgb(colors.accent)))
+                        .child(div().flex().flex_col().gap_1()
+                            .child(div().text_sm().text_color(rgb(colors.text)).child(format!("{community_name} · {channel_name}")))
+                            .child(div().text_xs().text_color(rgb(colors.muted)).child("Sala de voz da comunidade"))))
+                    .child(div().px_3().py_2().rounded_md().bg(rgb(colors.card))
+                        .text_xs().text_color(rgb(colors.muted)).child("PRONTO PARA CONECTAR")))
+                .child(div().flex_1().min_h(px(0.0)).flex().flex_col().items_center().justify_center().gap_4()
+                    .child(div().w(px(104.0)).h(px(104.0)).rounded_full()
+                        .border_1().border_color(rgb(colors.border)).bg(rgb(0x171B22))
+                        .flex().items_center().justify_center()
+                        .text_3xl().text_color(rgb(colors.text)).child("◖"))
+                    .child(div().flex().flex_col().items_center().gap_2()
+                        .child(div().text_2xl().text_color(rgb(colors.text)).child("A call começa com o seu squad."))
+                        .child(div().text_sm().text_color(rgb(colors.muted)).child("Entre no canal para conversar em tempo real, sem sair da Playnory.")))
+                    .child(div().w(px(250.0)).h(px(48.0)).rounded_md()
+                        .bg(rgb(if self.call_connecting { colors.card } else { colors.accent }))
+                        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
+                        .flex().items_center().justify_center()
+                        .text_sm().text_color(rgb(if self.call_connecting { colors.muted } else { colors.accent_text }))
+                        .child(if self.call_connecting { "Conectando..." } else { "Entrar na call" })
+                        .on_click(cx.listener(|this, _, _, cx| this.join_call(cx))))
+                    .child(div().flex().items_center().gap_2()
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child("Microfone começa desligado"))
+                        .child(div().w(px(3.0)).h(px(3.0)).rounded_full().bg(rgb(colors.border)))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child("Você controla quando falar"))));
+        }
+
+        if let Some(notice) = self.call_notice.as_ref() {
+            stage = stage.child(div().flex_none().w_full().px_3().py_2().rounded_md()
+                .border_1().border_color(rgb(colors.border)).bg(rgb(colors.card))
+                .text_xs().text_color(rgb(colors.muted)).child(notice.clone()));
+        }
+        stage
+    }
+
     fn render_communities_content(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let selected_community = self.active_community.as_deref()
             .and_then(|id| self.communities.iter().find(|community| community.id == id));
@@ -1373,10 +1748,11 @@ impl PlaynoryDesktop {
         } else if let Some(error) = self.community_channels_feedback.as_ref() {
             content = content.child(feedback_card(error.clone(), colors));
         } else if is_voice {
-            content = content.child(info_card(
-                "Canal de voz",
-                "A conexão e os controles de voz deste canal serão ligados ao LiveKit na etapa de migração de chamadas.",
+            content = content.child(self.render_call_content(
                 colors,
+                community_name.clone(),
+                selected_channel.map(|channel| channel.name.clone()).unwrap_or_else(|| "Canal de voz".to_string()),
+                cx,
             ));
         } else if selected_channel.is_none() {
             content = content.child(info_card(
@@ -1768,6 +2144,33 @@ impl Render for PlaynoryDesktop {
 // -----------------------------------------------------------------------------
 // COMPONENTES VISUAIS — tradução dos tokens dos CSS para GPUI
 // -----------------------------------------------------------------------------
+
+fn format_call_time(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    let seconds = seconds % 60;
+    format!("{minutes:02}:{seconds:02}")
+}
+
+fn call_control(
+    label: &'static str,
+    glyph: &'static str,
+    id: &'static str,
+    active: bool,
+    danger: bool,
+    colors: Colors,
+    _cx: &mut Context<PlaynoryDesktop>,
+) -> gpui::Stateful<gpui::Div> {
+    div().id(id).min_w(px(76.0)).px_3().py_2()
+        .rounded_md().border_1()
+        .border_color(rgb(if danger { 0x75413D } else if active { colors.accent } else { colors.border }))
+        .bg(rgb(if danger { 0x39201F } else if active { colors.active } else { colors.card }))
+        .hover(|style| style.bg(rgb(colors.hover)))
+        .cursor_pointer().flex().flex_col().items_center().gap_1()
+        .child(div().text_xs().weight(gpui::FontWeight::BOLD)
+            .text_color(rgb(if danger { 0xFFB9A8 } else if active { colors.text } else { colors.muted }))
+            .child(glyph))
+        .child(div().text_xs().text_color(rgb(if danger { 0xFFB9A8 } else { colors.text })).child(label))
+}
 
 fn brand_mark(colors: Colors) -> impl IntoElement {
     div().w(px(42.0)).h(px(42.0)).flex().items_center().justify_center().rounded_lg()
