@@ -9,7 +9,7 @@ use futures::{FutureExt as _, TryStreamExt as _, future::BoxFuture};
 use futures_lite::io::AsyncReadExt as _;
 use gpui_kit::http_client::{AsyncBody, HttpClient, RedirectPolicy, Request, Response, Url, http::HeaderValue};
 use gpui_kit::base::input::{Input, InputEditorStyle, InputEvent, InputState};
-use gpui_kit::assets::{Assets as ComponentAssets, IconName as AssetIconName, icon_assets};
+use gpui_kit::assets::Assets as ComponentAssets;
 use gpui_kit::component::{Icon, IconName as ComponentIconName, Sizable as _};
 use playnory_native_core::{
     assistant::{AssistantHistoryItem, SupabaseAssistantClient},
@@ -19,8 +19,6 @@ use playnory_native_core::{
     supabase_config::SupabaseConfig,
 };
 use std::{borrow::Cow, sync::{Arc, LazyLock}};
-
-icon_assets!(PlaynoryExtraIcons, [MessageCircle, Sparkles, Crosshair, Film]);
 
 const CHAT_EMOJIS: [&str; 32] = [
     "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣",
@@ -33,18 +31,11 @@ struct PlaynoryAssets;
 
 impl AssetSource for PlaynoryAssets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = PlaynoryExtraIcons.load(path)? {
-            return Ok(Some(bytes));
-        }
         ComponentAssets.load(path)
     }
 
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        let mut paths = ComponentAssets.list(path)?;
-        paths.extend(PlaynoryExtraIcons.list(path)?);
-        paths.sort();
-        paths.dedup();
-        Ok(paths)
+        ComponentAssets.list(path)
     }
 }
 
@@ -156,6 +147,14 @@ enum FriendsTab {
     Friends,
     Pending,
     Add,
+}
+
+#[derive(Clone, Copy)]
+enum DockIcon {
+    Friends,
+    SquadIq,
+    SquadBoard,
+    ReplayRoom,
 }
 
 #[derive(Clone, Copy)]
@@ -1536,10 +1535,10 @@ impl Render for PlaynoryDesktop {
 
         let mut dock = div().h(px(76.0)).w_full().flex_none().flex().items_center().justify_start().gap_2().px_3()
             .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel))
-            .child(dock_button("Amigos & PV", AssetIconName::MessageCircle, Section::Friends, self.section, "dock-friends", colors, cx))
-            .child(dock_button("Squad IQ", AssetIconName::Sparkles, Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
-            .child(dock_button("Squad Board", AssetIconName::Crosshair, Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
-            .child(dock_button("Replay Room", AssetIconName::Film, Section::ReplayRoom, self.section, "dock-replay", colors, cx))
+            .child(dock_button("Amigos & PV", DockIcon::Friends, Section::Friends, self.section, "dock-friends", colors, cx))
+            .child(dock_button("Squad IQ", DockIcon::SquadIq, Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
+            .child(dock_button("Squad Board", DockIcon::SquadBoard, Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
+            .child(dock_button("Replay Room", DockIcon::ReplayRoom, Section::ReplayRoom, self.section, "dock-replay", colors, cx))
             .child(div().w(px(1.0)).h(px(42.0)).mx_1().bg(rgb(colors.border)));
 
         for (index, community) in self.communities.iter().enumerate() {
@@ -1978,9 +1977,25 @@ fn bot_icon(dimension: f32, color: u32) -> gpui::AnyElement {
         .into_any_element()
 }
 
+fn dock_icon(glyph: DockIcon, color: u32) -> gpui::AnyElement {
+    // SVGs próprios do dock: viewBox e área útil normalizados para que
+    // os quatro símbolos tenham o mesmo tamanho aparente.
+    let data: &'static [u8] = match glyph {
+        DockIcon::Friends => include_bytes!("../assets/icons/dock-friends.svg"),
+        DockIcon::SquadIq => include_bytes!("../assets/icons/dock-squad-iq.svg"),
+        DockIcon::SquadBoard => include_bytes!("../assets/icons/dock-squad-board.svg"),
+        DockIcon::ReplayRoom => include_bytes!("../assets/icons/dock-replay.svg"),
+    };
+    Icon::default()
+        .data(data)
+        .with_size(px(26.0))
+        .text_color(rgb(color))
+        .into_any_element()
+}
+
 fn dock_button(
     label: &'static str,
-    glyph: AssetIconName,
+    glyph: DockIcon,
     target: Section,
     active_section: Section,
     id: &'static str,
@@ -1995,9 +2010,8 @@ fn dock_button(
             .border_color(rgb(if selected { colors.accent } else { colors.border }))
             .bg(rgb(if selected { colors.active } else { colors.card }))
             .hover(|style| style.bg(rgb(colors.hover)))
-            .child(div().w(px(26.0)).h(px(26.0)).flex().items_center().justify_center()
-                .child(Icon::new(glyph).with_size(px(24.0))
-                    .text_color(rgb(if selected { colors.text } else { colors.muted })))))
+            .child(div().w(px(32.0)).h(px(32.0)).flex().items_center().justify_center()
+                .child(dock_icon(glyph, if selected { colors.text } else { colors.muted }))))
         .child(div().text_xs().text_color(rgb(if selected { colors.text } else { colors.muted })).child(label))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.section = target;
