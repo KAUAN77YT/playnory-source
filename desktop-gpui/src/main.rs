@@ -1652,7 +1652,7 @@ impl Render for PlaynoryDesktop {
                     .on_click(cx.listener(|this, _, window, cx| this.send_assistant_message(window, cx)))));
 
             if self.assistant_client.is_none() {
-                panel = panel.child(div().text_xs().text_color(rgb(colors.danger))
+                panel = panel.child(div().text_xs().text_color(rgb(colors.muted))
                     .child("Integração do Supabase não configurada."));
             }
 
