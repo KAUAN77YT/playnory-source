@@ -14,7 +14,7 @@ use gpui_kit::component::{Icon, IconName as ComponentIconName, Sizable as _};
 use playnory_native_core::{
     auth::SupabaseAuthClient,
     playnory_auth_session::{ActiveSession, AuthSessionManager, SignUpOutcome},
-    social::{Community, Friendship, SocialProfile, SupabaseSocialClient},
+    social::{Community, CommunityChannel, Friendship, SocialProfile, SupabaseSocialClient},
     supabase_config::SupabaseConfig,
 };
 use std::{borrow::Cow, sync::{Arc, LazyLock}};
@@ -172,7 +172,10 @@ struct PlaynoryDesktop {
     section: Section,
     friends_tab: FriendsTab,
     selected_friend: Option<String>,
-    selected_channel: &'static str,
+    selected_channel: Option<String>,
+    community_channels: Vec<CommunityChannel>,
+    community_channels_loading: bool,
+    community_channels_feedback: Option<String>,
     notifications_open: bool,
     profile_open: bool,
     assistant_open: bool,
@@ -233,7 +236,10 @@ impl PlaynoryDesktop {
             section: Section::Friends,
             friends_tab: FriendsTab::Friends,
             selected_friend: None,
-            selected_channel: "geral",
+            selected_channel: None,
+            community_channels: Vec::new(),
+            community_channels_loading: false,
+            community_channels_feedback: None,
             notifications_open: false,
             profile_open: false,
             assistant_open: false,
@@ -404,9 +410,79 @@ impl PlaynoryDesktop {
                             .or_else(|| communities.first().map(|community| community.id.clone()));
                         app.communities = communities;
                         app.communities_feedback = None;
+                        if let Some(community_id) = app.active_community.clone() {
+                            app.load_community_channels(&community_id, cx);
+                        } else {
+                            app.community_channels.clear();
+                            app.selected_channel = None;
+                        }
                     }
                     Err(error) => {
                         app.communities_feedback = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn select_community(&mut self, community_id: String, cx: &mut Context<Self>) {
+        let changed = self.active_community.as_deref() != Some(community_id.as_str());
+        self.section = Section::Communities;
+        self.active_community = Some(community_id.clone());
+        self.notifications_open = false;
+        self.profile_open = false;
+
+        if changed {
+            self.selected_channel = None;
+            self.community_channels.clear();
+            self.load_community_channels(&community_id, cx);
+        }
+        cx.notify();
+    }
+
+    fn load_community_channels(&mut self, community_id: &str, cx: &mut Context<Self>) {
+        let Some(session) = self.auth_session.as_ref() else { return; };
+        let Some(client) = self.social_client.clone() else {
+            self.community_channels_feedback = Some("O serviço de comunidades não está configurado.".to_string());
+            cx.notify();
+            return;
+        };
+
+        let token = session.access_token().to_string();
+        let community_id = community_id.to_string();
+        self.community_channels_loading = true;
+        self.community_channels_feedback = None;
+        cx.notify();
+
+        cx.spawn(async move |view, cx| {
+            let requested_id = community_id.clone();
+            let result = cx.background_spawn(async move {
+                client.load_channels(&token, &community_id)
+            }).await;
+
+            let _ = view.update(cx, |app, cx| {
+                if app.active_community.as_deref() != Some(requested_id.as_str()) {
+                    return;
+                }
+
+                app.community_channels_loading = false;
+                match result {
+                    Ok(channels) => {
+                        let previous = app.selected_channel.clone();
+                        app.selected_channel = previous
+                            .filter(|id| channels.iter().any(|channel| &channel.id == id))
+                            .or_else(|| channels.iter()
+                                .find(|channel| channel.channel_type.as_deref() != Some("voice"))
+                                .or_else(|| channels.first())
+                                .map(|channel| channel.id.clone()));
+                        app.community_channels = channels;
+                        app.community_channels_feedback = None;
+                    }
+                    Err(error) => {
+                        app.community_channels.clear();
+                        app.selected_channel = None;
+                        app.community_channels_feedback = Some(error.to_string());
                     }
                 }
                 cx.notify();
@@ -602,50 +678,81 @@ impl PlaynoryDesktop {
     }
 
     fn render_communities_panel(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut community_list = div().flex().flex_col().gap_2();
+        let selected_community = self.active_community.as_deref()
+            .and_then(|id| self.communities.iter().find(|community| community.id == id));
+        let community_name = selected_community
+            .map(|community| community.name.clone())
+            .unwrap_or_else(|| "Comunidade".to_string());
+
+        let mut text_channels = div().flex().flex_col().gap_1();
+        let mut voice_channels = div().flex().flex_col().gap_1();
+
         if self.communities_loading {
-            community_list = community_list.child(info_card(
+            text_channels = text_channels.child(info_card(
                 "Carregando comunidades",
-                "Buscando os espaços dos quais sua conta participa.",
+                "Buscando suas comunidades.",
                 colors,
             ));
-        } else if let Some(error) = self.communities_feedback.as_ref() {
-            community_list = community_list.child(feedback_card(error.clone(), colors));
-        } else if self.communities.is_empty() {
-            community_list = community_list.child(info_card(
-                "Você ainda não participa de comunidades",
-                "Quando entrar ou criar uma comunidade, ela aparecerá aqui e no dock inferior.",
+        } else if selected_community.is_none() {
+            text_channels = text_channels.child(info_card(
+                "Nenhuma comunidade selecionada",
+                "Escolha uma comunidade pelos ícones do dock inferior.",
                 colors,
             ));
+        } else if self.community_channels_loading {
+            text_channels = text_channels.child(info_card(
+                "Carregando canais",
+                "Buscando os canais desta comunidade.",
+                colors,
+            ));
+        } else if let Some(error) = self.community_channels_feedback.as_ref() {
+            text_channels = text_channels.child(feedback_card(error.clone(), colors));
         } else {
-            for (index, community) in self.communities.iter().enumerate() {
-                let fallback = ["🎮", "🛡️", "⛏️", "🐉"][index % 4];
-                community_list = community_list.child(community_list_button(
-                    community,
-                    fallback,
-                    self.active_community.as_deref() == Some(community.id.as_str()),
-                    colors,
-                    cx,
-                ));
+            let mut text_count = 0usize;
+            let mut voice_count = 0usize;
+            for channel in &self.community_channels {
+                let is_voice = channel.channel_type.as_deref() == Some("voice");
+                let selected = self.selected_channel.as_deref() == Some(channel.id.as_str());
+                if is_voice {
+                    voice_count += 1;
+                    voice_channels = voice_channels.child(channel_button(
+                        channel.name.clone(),
+                        channel.id.clone(),
+                        true,
+                        selected,
+                        colors,
+                        cx,
+                    ));
+                } else {
+                    text_count += 1;
+                    text_channels = text_channels.child(channel_button(
+                        channel.name.clone(),
+                        channel.id.clone(),
+                        false,
+                        selected,
+                        colors,
+                        cx,
+                    ));
+                }
+            }
+
+            if text_count == 0 {
+                text_channels = text_channels.child(div().px_2().py_2().text_xs()
+                    .text_color(rgb(colors.muted)).child("Esta comunidade ainda não tem canais de texto."));
+            }
+            if voice_count == 0 {
+                voice_channels = voice_channels.child(div().px_2().py_2().text_xs()
+                    .text_color(rgb(colors.muted)).child("Nenhum canal de voz nesta comunidade."));
             }
         }
 
         div().w(px(292.0)).flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
-            .child(section_heading("Comunidades", "Seus espaços e servidores", colors))
-            .child(small_label("MINHAS COMUNIDADES", colors))
-            .child(community_list)
-            .child(small_label("CANAIS", colors))
-            .child(info_card(
-                "Canais da comunidade",
-                "A lista de canais será carregada do servidor selecionado na próxima parte da migração.",
-                colors,
-            ))
+            .child(section_heading("Canais", &community_name, colors))
+            .child(small_label("CANAIS DE TEXTO", colors))
+            .child(text_channels)
+            .child(small_label("CANAIS DE VOZ", colors))
+            .child(voice_channels)
             .child(div().flex_1())
-            .child(info_card(
-                "Recursos da comunidade",
-                "Cargos, permissões, fóruns, enquetes, mensagens e canais de voz também fazem parte da migração completa.",
-                colors,
-            ))
     }
 
     fn render_main_content(&self, colors: Colors) -> gpui::AnyElement {
@@ -817,34 +924,59 @@ impl PlaynoryDesktop {
     }
 
     fn render_communities_content(&self, colors: Colors) -> impl IntoElement {
-        let community_name = self.active_community.as_deref()
-            .and_then(|id| self.communities.iter().find(|community| community.id == id))
+        let selected_community = self.active_community.as_deref()
+            .and_then(|id| self.communities.iter().find(|community| community.id == id));
+        let community_name = selected_community
             .map(|community| community.name.clone())
             .unwrap_or_else(|| "Nenhuma comunidade selecionada".to_string());
+        let selected_channel = self.selected_channel.as_deref()
+            .and_then(|id| self.community_channels.iter().find(|channel| channel.id == id));
+        let channel_label = selected_channel.map(|channel| {
+            if channel.channel_type.as_deref() == Some("voice") {
+                format!("Canal de voz · {}", channel.name)
+            } else {
+                format!("Canal #{}", channel.name)
+            }
+        }).unwrap_or_else(|| "Selecione um canal no painel lateral".to_string());
+
+        let mut content = div().flex_1().flex().flex_col().gap_3().p_5();
+        if self.community_channels_loading {
+            content = content.child(info_card(
+                "Carregando canais",
+                "Aguarde enquanto os canais desta comunidade são carregados.",
+                colors,
+            ));
+        } else if let Some(error) = self.community_channels_feedback.as_ref() {
+            content = content.child(feedback_card(error.clone(), colors));
+        } else if let Some(channel) = selected_channel {
+            if channel.channel_type.as_deref() == Some("voice") {
+                content = content.child(info_card(
+                    "Canal de voz",
+                    "Este canal já foi identificado. A conexão de voz e a lista de participantes serão ligadas ao LiveKit na migração de voz.",
+                    colors,
+                ));
+            } else {
+                content = content.child(info_card(
+                    "Mensagens do canal",
+                    "O canal foi carregado da comunidade. A leitura, o envio e a sincronização das mensagens serão migrados na etapa de chat.",
+                    colors,
+                ));
+            }
+        } else {
+            content = content.child(info_card(
+                "Escolha um canal",
+                "Selecione um canal de texto ou voz no painel lateral desta comunidade.",
+                colors,
+            ));
+        }
 
         div().flex_1().flex().flex_col().bg(rgb(colors.background))
             .child(page_header(
                 "Comunidade",
-                format!("{} · Canal #{}", community_name, self.selected_channel),
+                format!("{} · {}", community_name, channel_label),
                 colors,
             ))
-            .child(div().flex_1().flex().flex_col().gap_3().p_5()
-                .child(info_card(
-                    "Mensagens do canal",
-                    "As mensagens reais serão carregadas depois da seleção e leitura dos canais do servidor.",
-                    colors,
-                ))
-                .child(info_card(
-                    "Fóruns e enquetes",
-                    "Publicações, respostas, votações e filtros do App.jsx serão migrados com suas operações e regras.",
-                    colors,
-                )))
-            .child(div().flex_none().p_3().bg(rgb(colors.panel)).child(info_card(
-                "Composição de mensagem",
-                "O envio, anexos e sincronização em tempo real ainda serão ligados à camada nativa.",
-                colors,
-            )))
-
+            .child(content)
     }
 }
 
@@ -1204,19 +1336,27 @@ fn pending_friend_card(_request: &Friendship, profile: &SocialProfile, colors: C
             .child(div().text_xs().text_color(rgb(colors.muted)).child("Solicitação recebida")))
 }
 
-fn channel_button(label: &'static str, channel: &'static str, selected_channel: &'static str, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
-    div().id(match channel {
-        "geral" => "community-channel-general",
-        "novidades" => "community-channel-news",
-        _ => "community-channel-forum",
-    }).w_full().px_3().py_2().rounded_md()
-        .bg(rgb(if channel == selected_channel { colors.active } else { colors.panel }))
+fn channel_button(
+    label: String,
+    channel_id: String,
+    is_voice: bool,
+    selected: bool,
+    colors: Colors,
+    cx: &mut Context<PlaynoryDesktop>,
+) -> impl IntoElement {
+    let id = format!("community-channel-{channel_id}");
+    let selected_id = channel_id;
+    div().id(id).w_full().px_3().py_2().rounded_md()
+        .bg(rgb(if selected { colors.active } else { colors.panel }))
+        .border_1().border_color(rgb(if selected { colors.accent } else { colors.border }))
         .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer().text_sm()
-        .text_color(rgb(if channel == selected_channel { colors.text } else { colors.muted }))
-        .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| { this.selected_channel = channel; cx.notify(); }))
+        .text_color(rgb(if selected { colors.text } else { colors.muted }))
+        .child(format!("{}  {}", if is_voice { "♫" } else { "#" }, label))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.selected_channel = Some(selected_id.clone());
+            cx.notify();
+        }))
 }
-
 fn bot_icon(dimension: f32, color: u32) -> gpui::AnyElement {
     Icon::new(ComponentIconName::Bot)
         .with_size(px(dimension))
@@ -1234,7 +1374,7 @@ fn dock_button(
     cx: &mut Context<PlaynoryDesktop>,
 ) -> impl IntoElement {
     let selected = target == active_section;
-    div().id(id).w(px(58.0)).h(px(68.0)).flex().flex_col().items_center().justify_center().gap_1()
+    div().id(id).w(px(58.0)).h(px(68.0)).flex().flex_col().items_center().justify_start().pt_1().gap_1()
         .cursor_pointer()
         .child(div().w(px(47.0)).h(px(47.0)).flex().items_center().justify_center()
             .rounded(px(15.0)).border_1()
@@ -1269,53 +1409,16 @@ fn community_dock_button(
         colors,
     );
     div().id(format!("dock-community-{}", community.id))
-        .w(px(58.0)).h(px(68.0)).flex().flex_col().items_center().justify_center().gap_1()
+        .w(px(58.0)).h(px(68.0)).flex().flex_col().items_center().justify_start().pt_1().gap_1()
         .cursor_pointer()
-        .child(div().w(px(47.0)).h(px(47.0)).border_1()
+        .child(div().w(px(47.0)).h(px(47.0)).flex().items_center().justify_center().border_1()
             .border_color(rgb(if selected { colors.accent } else { colors.border }))
             .rounded(px(15.0)).bg(rgb(if selected { colors.active } else { colors.card }))
             .child(icon))
         .child(div().w(px(58.0)).text_xs().text_color(rgb(if selected { colors.text } else { colors.muted }))
             .child(name))
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.section = Section::Communities;
-            this.active_community = Some(community_id.clone());
-            this.notifications_open = false;
-            this.profile_open = false;
-            cx.notify();
-        }))
-}
-
-fn community_list_button(
-    community: &Community,
-    fallback_icon: &str,
-    selected: bool,
-    colors: Colors,
-    cx: &mut Context<PlaynoryDesktop>,
-) -> impl IntoElement {
-    let community_id = community.id.clone();
-    let name = community.name.clone();
-    let icon = community_icon_element(
-        community.icon.as_deref(),
-        fallback_icon,
-        &community.id,
-        40.0,
-        colors,
-    );
-    div().id(format!("community-row-{}", community.id)).w_full().px_3().py_2()
-        .rounded_lg().border_1()
-        .border_color(rgb(if selected { colors.accent } else { colors.border }))
-        .bg(rgb(if selected { colors.active } else { colors.card }))
-        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
-        .flex().items_center().gap_3()
-        .child(icon)
-        .child(div().flex_1().text_sm().text_color(rgb(colors.text)).child(name))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.section = Section::Communities;
-            this.active_community = Some(community_id.clone());
-            this.notifications_open = false;
-            this.profile_open = false;
-            cx.notify();
+            this.select_community(community_id.clone(), cx);
         }))
 }
 
