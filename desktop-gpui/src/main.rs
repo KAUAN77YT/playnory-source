@@ -187,7 +187,7 @@ struct PlaynoryDesktop {
     channel_messages_loading: bool,
     channel_messages_feedback: Option<String>,
     message_input: gpui::Entity<InputState>,
-    message_input_subscription: Option<gpui::Subscription>,
+    _message_input_subscription: Option<gpui::Subscription>,
     message_sending: bool,
     media_uploading: bool,
     emoji_picker_open: bool,
@@ -260,7 +260,7 @@ impl PlaynoryDesktop {
             channel_messages_loading: false,
             channel_messages_feedback: None,
             message_input,
-            message_input_subscription: None,
+            _message_input_subscription: None,
             message_sending: false,
             media_uploading: false,
             emoji_picker_open: false,
@@ -296,8 +296,9 @@ impl PlaynoryDesktop {
             communities_feedback: None,
         };
 
-        app.message_input_subscription = Some(cx.subscribe_in(
-            &app.message_input.clone(),
+        let message_input_for_events = app.message_input.clone();
+        app._message_input_subscription = Some(cx.subscribe_in(
+            &message_input_for_events,
             window,
             |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
@@ -470,6 +471,9 @@ impl PlaynoryDesktop {
         if changed {
             self.selected_channel = None;
             self.community_channels.clear();
+            self.channel_messages.clear();
+            self.channel_messages_loading = false;
+            self.channel_messages_feedback = None;
             self.load_community_channels(&community_id, cx);
         }
         cx.notify();
@@ -530,6 +534,9 @@ impl PlaynoryDesktop {
                     Err(error) => {
                         app.community_channels.clear();
                         app.selected_channel = None;
+                        app.channel_messages.clear();
+                        app.channel_messages_loading = false;
+                        app.channel_messages_feedback = None;
                         app.community_channels_feedback = Some(error.to_string());
                     }
                 }
@@ -603,7 +610,8 @@ impl PlaynoryDesktop {
 
     fn send_channel_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.message_sending || self.media_uploading { return; }
-        let content = self.message_input.read(cx).value().trim().to_string();
+        let submitted_content = self.message_input.read(cx).value().to_string();
+        let content = submitted_content.trim().to_string();
         if content.is_empty() { return; }
 
         let Some(channel_id) = self.selected_channel.clone() else {
@@ -625,7 +633,7 @@ impl PlaynoryDesktop {
         };
 
         let token = session.access_token().to_string();
-        let submitted_content = content.clone();
+        let submitted_content = submitted_content.clone();
         self.message_sending = true;
         self.channel_messages_feedback = None;
         self.emoji_picker_open = false;
@@ -1011,6 +1019,15 @@ impl PlaynoryDesktop {
             .child(small_label("CANAIS DE VOZ", colors))
             .child(voice_channels)
             .child(div().flex_1())
+            .child(text_action(
+                if self.channel_messages_loading { "Atualizando conversa..." } else { "Atualizar conversa" },
+                "refresh-channel-messages",
+                colors,
+            ).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(channel_id) = this.selected_channel.clone() {
+                    this.load_channel_messages(&channel_id, cx);
+                }
+            })))
     }
 
     fn render_main_content(&self, colors: Colors, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1272,11 +1289,12 @@ impl PlaynoryDesktop {
                                 .child("Anexo indisponível. Verifique as permissões do bucket chat-media."));
                         }
                     } else {
-                        message_body = message_body.child(info_card(
-                            "Arquivo anexado",
-                            attachment.name.as_deref().unwrap_or("Vídeo ou arquivo"),
-                            colors,
-                        ));
+                        message_body = message_body.child(
+                            div().px_3().py_2().rounded_md().bg(rgb(colors.card))
+                                .border_1().border_color(rgb(colors.border))
+                                .text_xs().text_color(rgb(colors.muted))
+                                .child(format!("Arquivo anexado: {}", attachment.name.as_deref().unwrap_or("Vídeo ou arquivo")))
+                        );
                     }
                 }
 
@@ -1738,6 +1756,7 @@ fn bot_icon(dimension: f32, color: u32) -> gpui::AnyElement {
 fn dock_button(
     label: &'static str,
     glyph: AssetIconName,
+    icon_size: f32,
     target: Section,
     active_section: Section,
     id: &'static str,
@@ -1753,7 +1772,7 @@ fn dock_button(
             .bg(rgb(if selected { colors.active } else { colors.card }))
             .hover(|style| style.bg(rgb(colors.hover)))
             .text_lg().text_color(rgb(if selected { colors.text } else { colors.muted }))
-            .child(Icon::new(glyph).with_size(px(20.0)).text_color(rgb(if selected { colors.text } else { colors.muted }))))
+            .child(Icon::new(glyph).with_size(px(icon_size)).text_color(rgb(if selected { colors.text } else { colors.muted }))))
         .child(div().text_xs().text_color(rgb(if selected { colors.text } else { colors.muted })).child(label))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.section = target;
