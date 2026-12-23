@@ -230,7 +230,12 @@ impl SupabaseSocialClient {
         bucket: &str,
         object_path: &str,
     ) -> Result<reqwest::Url, SocialError> {
-        let mut url = reqwest::Url::parse(&format!("{}/storage/v1/object/{}", self.base_url, endpoint))
+        let endpoint_path = if endpoint.is_empty() {
+            format!("{}/storage/v1/object", self.base_url)
+        } else {
+            format!("{}/storage/v1/object/{}", self.base_url, endpoint)
+        };
+        let mut url = reqwest::Url::parse(&endpoint_path)
             .map_err(|_| SocialError::InvalidConfig)?;
         {
             let mut segments = url.path_segments_mut().map_err(|_| SocialError::InvalidConfig)?;
