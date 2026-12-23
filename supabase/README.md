@@ -26,10 +26,11 @@ Pelo Supabase CLI, usando o identificador do seu projeto:
 supabase secrets set LIVEKIT_API_KEY="SUA_CHAVE_LIVEKIT" LIVEKIT_API_SECRET="SEU_SEGREDO_LIVEKIT" --project-ref "ID_DO_PROJETO"
 ```
 
-Depois publique a função:
+Depois publique as duas funções atualizadas:
 
 ```powershell
 supabase functions deploy livekit-token --project-ref "ID_DO_PROJETO"
+supabase functions deploy playnory-assistant --project-ref "ID_DO_PROJETO"
 ```
 
 Não use prefixo `VITE_` nesses dois segredos e nunca os coloque no aplicativo, no arquivo `.env` do cliente ou no GitHub. O endereço público do servidor LiveKit continua sendo configurado separadamente no cliente por `VITE_LIVEKIT_URL` (React) ou `PLAYNORY_LIVEKIT_URL` (GPUI).
