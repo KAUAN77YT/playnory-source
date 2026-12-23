@@ -1889,11 +1889,13 @@ impl PlaynoryDesktop {
                         .bg(rgb(0x070809)).flex().items_center().justify_center()
                         .child(img(frame).w_full().h_full().rounded_md()))
                     .child(participant_tiles)
+                    .into_any_element()
             } else {
                 div().flex_1().min_h(px(0.0)).overflow_y_scrollbar()
                     .rounded_lg().border_1().border_color(rgb(colors.border))
                     .bg(rgb(0x0A0B0E)).flex().items_center().justify_center()
                     .child(participant_tiles)
+                    .into_any_element()
             };
 
             stage = stage
@@ -2113,7 +2115,11 @@ impl PlaynoryDesktop {
                                 if self.call_capture_window { "Janelas disponíveis" } else { "Telas disponíveis" }
                             ))
                             .child(div().text_xs().text_color(rgb(colors.muted)).child(
-                                if self.call_capture_sources_loading { "Buscando..." } else { format!("{} disponíveis", self.call_capture_sources.len()) }
+                                if self.call_capture_sources_loading {
+                                    "Buscando...".to_string()
+                                } else {
+                                    format!("{} disponíveis", self.call_capture_sources.len())
+                                }
                             )))
                         .when(self.call_capture_sources.is_empty(), |this| this.child(
                             div().p_3().rounded_md().bg(rgb(colors.card))
@@ -2148,8 +2154,8 @@ impl PlaynoryDesktop {
                             }))
                     );
                 }
-                    .child(primary_action(
-                        if self.call_selected_source_id.is_some() { "Iniciar transmissão" } else { "Atualizar origens" },
+                settings = settings.child(primary_action(
+                    if self.call_selected_source_id.is_some() { "Iniciar transmissão" } else { "Atualizar origens" },
                         "start-screen-share",
                         colors,
                     ).on_click(cx.listener(|this, _, _, cx| {
