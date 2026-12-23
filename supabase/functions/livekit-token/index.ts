@@ -92,7 +92,7 @@ export default {
         const accessToken = new AccessToken(apiKey, apiSecret, {
           identity: userId,
           name: displayName || "Jogador",
-          ttl: 10 * 60,
+          ttl: 60 * 60,
         });
 
         accessToken.addGrant({
