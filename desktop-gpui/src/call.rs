@@ -1,10 +1,23 @@
-use std::{sync::LazyLock, time::{Duration, Instant}};
+use std::{
+    sync::{Arc, LazyLock, atomic::{AtomicBool, Ordering}},
+    thread,
+    time::{Duration, Instant},
+};
 
+use futures::StreamExt as _;
 use livekit::{
     PlatformAudio, Room, RoomEvent, RoomOptions,
+    options::VideoCodec,
     prelude::{
-        LocalAudioTrack, LocalTrack, RemoteTrack, TrackKind, TrackPublishOptions,
-        TrackSource,
+        LocalAudioTrack, LocalTrack, LocalTrackPublication, LocalVideoTrack,
+        RemoteTrack, TrackKind, TrackPublishOptions, TrackSource,
+    },
+    webrtc::{
+        desktop_capturer::{DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions},
+        native::yuv_helper,
+        video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation},
+        video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
+        video_stream::native::NativeVideoStream,
     },
 };
 use tokio::sync::mpsc;
@@ -29,12 +42,22 @@ pub struct CallParticipant {
     pub sharing_screen: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallVideoSource {
+    Camera,
+    Screen,
+}
+
 #[derive(Clone, Debug)]
 pub enum CallEvent {
     Connected,
     Participants(Vec<CallParticipant>),
     MicrophoneChanged(bool),
     DeafenedChanged(bool),
+    CameraChanged(bool),
+    ScreenShareChanged(bool),
+    VideoFrame { identity: String, source: CallVideoSource, jpeg: Vec<u8> },
+    VideoTrackRemoved { identity: String, source: CallVideoSource },
     Tick(u64),
     Notice(String),
     Failed(String),
@@ -45,6 +68,8 @@ pub enum CallEvent {
 pub enum CallCommand {
     SetMicrophone(bool),
     SetDeafened(bool),
+    SetCamera(bool),
+    SetScreenShare { enabled: bool, quality: String, capture_window: bool },
     Leave,
 }
 
@@ -88,6 +113,14 @@ impl CallController {
 
     pub fn set_deafened(&self, deafened: bool) {
         let _ = self.commands.send(CallCommand::SetDeafened(deafened));
+    }
+
+    pub fn set_camera(&self, enabled: bool) {
+        let _ = self.commands.send(CallCommand::SetCamera(enabled));
+    }
+
+    pub fn set_screen_share(&self, enabled: bool, quality: String, capture_window: bool) {
+        let _ = self.commands.send(CallCommand::SetScreenShare { enabled, quality, capture_window });
     }
 
     pub fn leave(&self) {
@@ -171,6 +204,8 @@ async fn run_call(
     microphone_publication.mute();
     let mut microphone_enabled = false;
     let mut deafened = false;
+    let mut camera_capture: Option<VideoCaptureHandle> = None;
+    let mut screen_capture: Option<VideoCaptureHandle> = None;
     let started_at = Instant::now();
     let _ = events.send(CallEvent::Connected);
     publish_participants(&room, &display_name, microphone_enabled, &events);
@@ -202,6 +237,50 @@ async fn run_call(
                             let _ = events.send(CallEvent::DeafenedChanged(value));
                         }
                     }
+                    Some(CallCommand::SetCamera(enabled)) => {
+                        if enabled && camera_capture.is_none() {
+                            match start_camera_capture(&room).await {
+                                Ok(handle) => {
+                                    camera_capture = Some(handle);
+                                    let _ = events.send(CallEvent::CameraChanged(true));
+                                    publish_participants(&room, &display_name, microphone_enabled, &events);
+                                }
+                                Err(error) => {
+                                    let _ = events.send(CallEvent::Notice(error));
+                                    let _ = events.send(CallEvent::CameraChanged(false));
+                                }
+                            }
+                        } else if !enabled {
+                            if let Some(handle) = camera_capture.take() {
+                                handle.stop();
+                                let _ = room.local_participant().unpublish_track(&handle.publication.sid()).await;
+                            }
+                            let _ = events.send(CallEvent::CameraChanged(false));
+                            publish_participants(&room, &display_name, microphone_enabled, &events);
+                        }
+                    }
+                    Some(CallCommand::SetScreenShare { enabled, quality, capture_window }) => {
+                        if enabled && screen_capture.is_none() {
+                            match start_screen_capture(&room, &quality, capture_window).await {
+                                Ok(handle) => {
+                                    screen_capture = Some(handle);
+                                    let _ = events.send(CallEvent::ScreenShareChanged(true));
+                                    publish_participants(&room, &display_name, microphone_enabled, &events);
+                                }
+                                Err(error) => {
+                                    let _ = events.send(CallEvent::Notice(error));
+                                    let _ = events.send(CallEvent::ScreenShareChanged(false));
+                                }
+                            }
+                        } else if !enabled {
+                            if let Some(handle) = screen_capture.take() {
+                                handle.stop();
+                                let _ = room.local_participant().unpublish_track(&handle.publication.sid()).await;
+                            }
+                            let _ = events.send(CallEvent::ScreenShareChanged(false));
+                            publish_participants(&room, &display_name, microphone_enabled, &events);
+                        }
+                    }
                     Some(CallCommand::Leave) | None => break,
                 }
             }
@@ -210,6 +289,36 @@ async fn run_call(
                     Some(RoomEvent::Disconnected { .. }) => {
                         disconnected_by_server = true;
                         break;
+                    }
+                    Some(RoomEvent::TrackSubscribed { track, participant, .. }) => {
+                        if let RemoteTrack::Video(video_track) = track {
+                            let source = if video_track.source() == TrackSource::Screenshare {
+                                CallVideoSource::Screen
+                            } else {
+                                CallVideoSource::Camera
+                            };
+                            spawn_remote_video(
+                                video_track,
+                                participant.identity().to_string(),
+                                source,
+                                events.clone(),
+                            );
+                        }
+                        publish_participants(&room, &display_name, microphone_enabled, &events);
+                    }
+                    Some(RoomEvent::TrackUnsubscribed { track, participant, .. }) => {
+                        if let RemoteTrack::Video(video_track) = track {
+                            let source = if video_track.source() == TrackSource::Screenshare {
+                                CallVideoSource::Screen
+                            } else {
+                                CallVideoSource::Camera
+                            };
+                            let _ = events.send(CallEvent::VideoTrackRemoved {
+                                identity: participant.identity().to_string(),
+                                source,
+                            });
+                        }
+                        publish_participants(&room, &display_name, microphone_enabled, &events);
                     }
                     Some(_) => {
                         publish_participants(&room, &display_name, microphone_enabled, &events);
@@ -226,8 +335,16 @@ async fn run_call(
         }
     }
 
+    if let Some(handle) = camera_capture.take() {
+        handle.stop();
+    }
+    if let Some(handle) = screen_capture.take() {
+        handle.stop();
+    }
     let _ = room.close().await;
     drop(platform_audio);
+    let _ = events.send(CallEvent::CameraChanged(false));
+    let _ = events.send(CallEvent::ScreenShareChanged(false));
     let _ = events.send(CallEvent::Disconnected);
     if disconnected_by_server {
         let _ = events.send(CallEvent::Notice(
@@ -354,4 +471,354 @@ fn publish_participants(
         b.is_local.cmp(&a.is_local).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     let _ = events.send(CallEvent::Participants(participants));
+}
+
+
+struct VideoCaptureHandle {
+    stop_signal: Arc<AtomicBool>,
+    publication: LocalTrackPublication,
+}
+
+impl VideoCaptureHandle {
+    fn stop(self) {
+        self.stop_signal.store(true, Ordering::Release);
+    }
+}
+
+fn quality_resolution(quality: &str) -> (u32, u32, u64) {
+    match quality {
+        "4k120" => (3840, 2160, 120),
+        "1080p60" => (1920, 1080, 60),
+        "1080p30" => (1920, 1080, 30),
+        "720p60" => (1280, 720, 60),
+        "480p30" => (854, 480, 30),
+        _ => (1280, 720, 30),
+    }
+}
+
+async fn start_screen_capture(
+    room: &Room,
+    quality: &str,
+    capture_window: bool,
+) -> Result<VideoCaptureHandle, String> {
+    let (width, height, fps) = quality_resolution(quality);
+    let source = NativeVideoSource::new(VideoResolution { width, height }, true);
+    let track = LocalVideoTrack::create_video_track(
+        "playnory-screen-share",
+        RtcVideoSource::Native(source.clone()),
+    );
+    let publication = room.local_participant()
+        .publish_track(
+            LocalTrack::Video(track),
+            TrackPublishOptions {
+                source: TrackSource::Screenshare,
+                video_codec: VideoCodec::VP9,
+                simulcast: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|error| format!("Não foi possível publicar a transmissão: {error}"))?;
+
+    let stop_signal = Arc::new(AtomicBool::new(false));
+    let stop_thread = stop_signal.clone();
+    let source_type = if capture_window {
+        DesktopCaptureSourceType::Window
+    } else {
+        DesktopCaptureSourceType::Screen
+    };
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+
+    thread::Builder::new()
+        .name("playnory-screen-capture".to_string())
+        .spawn(move || {
+            let mut options = DesktopCapturerOptions::new(source_type);
+            options.set_include_cursor(true);
+            let Some(mut capturer) = DesktopCapturer::new(options) else {
+                let _ = ready_tx.send(Err("O Windows não conseguiu inicializar a captura de tela.".to_string()));
+                return;
+            };
+
+            let sources = capturer.get_source_list();
+            let Some(selected_source) = sources.first().cloned() else {
+                let _ = ready_tx.send(Err(if capture_window {
+                    "Nenhuma janela disponível para compartilhar.".to_string()
+                } else {
+                    "Nenhuma tela disponível para compartilhar.".to_string()
+                }));
+                return;
+            };
+
+            let frame_source = source.clone();
+            capturer.start_capture(Some(selected_source), move |result| {
+                let Ok(frame) = result else { return; };
+                let width = frame.width().max(1) as u32;
+                let height = frame.height().max(1) as u32;
+                let mut buffer = I420Buffer::new(width, height);
+                let (stride_y, stride_u, stride_v) = buffer.strides();
+                let (plane_y, plane_u, plane_v) = buffer.data_mut();
+                yuv_helper::argb_to_i420(
+                    frame.data(),
+                    frame.stride(),
+                    plane_y,
+                    stride_y,
+                    plane_u,
+                    stride_u,
+                    plane_v,
+                    stride_v,
+                    width as i32,
+                    height as i32,
+                );
+
+                let mut output = if width != source.video_resolution().width || height != source.video_resolution().height {
+                    buffer.scale(
+                        source.video_resolution().width as i32,
+                        source.video_resolution().height as i32,
+                    )
+                } else {
+                    buffer
+                };
+                let video_frame = VideoFrame {
+                    rotation: VideoRotation::VideoRotation0,
+                    timestamp_us: 0,
+                    frame_metadata: None,
+                    buffer: output,
+                };
+                frame_source.capture_frame(&video_frame);
+            });
+
+            let _ = ready_tx.send(Ok(()));
+            let frame_interval = Duration::from_micros(1_000_000 / fps.max(1));
+            while !stop_thread.load(Ordering::Acquire) {
+                capturer.capture_frame();
+                thread::sleep(frame_interval);
+            }
+        })
+        .map_err(|error| {
+            let _ = room.local_participant().unpublish_track;
+            format!("Não foi possível iniciar a captura: {error}")
+        })?;
+
+    match ready_rx.await {
+        Ok(Ok(())) => Ok(VideoCaptureHandle { stop_signal, publication }),
+        Ok(Err(error)) => {
+            stop_signal.store(true, Ordering::Release);
+            let _ = room.local_participant().unpublish_track(&publication.sid()).await;
+            Err(error)
+        }
+        Err(_) => {
+            stop_signal.store(true, Ordering::Release);
+            let _ = room.local_participant().unpublish_track(&publication.sid()).await;
+            Err("A captura de tela foi interrompida antes de iniciar.".to_string())
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+async fn start_camera_capture(room: &Room) -> Result<VideoCaptureHandle, String> {
+    use nokhwa::{
+        pixel_format::RgbFormat,
+        utils::{CameraIndex, RequestedFormat, RequestedFormatType},
+        Camera,
+    };
+
+    let source = NativeVideoSource::new(
+        VideoResolution { width: 1280, height: 720 },
+        false,
+    );
+    let track = LocalVideoTrack::create_video_track(
+        "playnory-camera",
+        RtcVideoSource::Native(source.clone()),
+    );
+    let publication = room.local_participant()
+        .publish_track(
+            LocalTrack::Video(track),
+            TrackPublishOptions {
+                source: TrackSource::Camera,
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|error| format!("Não foi possível publicar a câmera: {error}"))?;
+
+    let stop_signal = Arc::new(AtomicBool::new(false));
+    let stop_thread = stop_signal.clone();
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let source_thread = source.clone();
+
+    thread::Builder::new()
+        .name("playnory-camera-capture".to_string())
+        .spawn(move || {
+            let requested = RequestedFormat::new::<RgbFormat>(
+                RequestedFormatType::AbsoluteHighestFrameRate,
+            );
+            let mut camera = match Camera::new(CameraIndex::Index(0), requested) {
+                Ok(camera) => camera,
+                Err(error) => {
+                    let _ = ready_tx.send(Err(format!("Não foi possível acessar a câmera: {error}")));
+                    return;
+                }
+            };
+            if let Err(error) = camera.open_stream() {
+                let _ = ready_tx.send(Err(format!("Não foi possível abrir a câmera: {error}")));
+                return;
+            }
+            let _ = ready_tx.send(Ok(()));
+
+            while !stop_thread.load(Ordering::Acquire) {
+                match camera.frame() {
+                    Ok(frame) => {
+                        let raw = frame.buffer();
+                        if let Some(buffer) = rgb24_to_i420(raw.as_ref(), 1280, 720) {
+                            let video_frame = VideoFrame {
+                                rotation: VideoRotation::VideoRotation0,
+                                timestamp_us: 0,
+                                frame_metadata: None,
+                                buffer,
+                            };
+                            source_thread.capture_frame(&video_frame);
+                        }
+                    }
+                    Err(_) => thread::sleep(Duration::from_millis(30)),
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        })
+        .map_err(|error| format!("Não foi possível iniciar a câmera: {error}"))?;
+
+    match ready_rx.await {
+        Ok(Ok(())) => Ok(VideoCaptureHandle { stop_signal, publication }),
+        Ok(Err(error)) => {
+            stop_signal.store(true, Ordering::Release);
+            let _ = room.local_participant().unpublish_track(&publication.sid()).await;
+            Err(error)
+        }
+        Err(_) => {
+            stop_signal.store(true, Ordering::Release);
+            let _ = room.local_participant().unpublish_track(&publication.sid()).await;
+            Err("A inicialização da câmera foi interrompida.".to_string())
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn start_camera_capture(_room: &Room) -> Result<VideoCaptureHandle, String> {
+    Err("A captura de câmera está disponível nesta versão para Windows.".to_string())
+}
+
+fn rgb24_to_i420(rgb: &[u8], width: u32, height: u32) -> Option<I420Buffer> {
+    if rgb.len() < (width * height * 3) as usize || width == 0 || height == 0 {
+        return None;
+    }
+
+    let mut buffer = I420Buffer::new(width, height);
+    let (stride_y, stride_u, stride_v) = buffer.strides();
+    let (y_plane, u_plane, v_plane) = buffer.data_mut();
+
+    for row in 0..height as usize {
+        for col in 0..width as usize {
+            let offset = (row * width as usize + col) * 3;
+            let r = rgb[offset] as i32;
+            let g = rgb[offset + 1] as i32;
+            let b = rgb[offset + 2] as i32;
+            let y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+            y_plane[row * stride_y as usize + col] = y.clamp(0, 255) as u8;
+        }
+    }
+
+    for row in (0..height as usize).step_by(2) {
+        for col in (0..width as usize).step_by(2) {
+            let mut r = 0i32;
+            let mut g = 0i32;
+            let mut b = 0i32;
+            let mut count = 0;
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let y = row + dy;
+                    let x = col + dx;
+                    if y < height as usize && x < width as usize {
+                        let offset = (y * width as usize + x) * 3;
+                        r += rgb[offset] as i32;
+                        g += rgb[offset + 1] as i32;
+                        b += rgb[offset + 2] as i32;
+                        count += 1;
+                    }
+                }
+            }
+            r /= count;
+            g /= count;
+            b /= count;
+            let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+            let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+            let chroma_offset = (row / 2) * stride_u as usize + col / 2;
+            if chroma_offset < u_plane.len() {
+                u_plane[chroma_offset] = u.clamp(0, 255) as u8;
+            }
+            let chroma_offset_v = (row / 2) * stride_v as usize + col / 2;
+            if chroma_offset_v < v_plane.len() {
+                v_plane[chroma_offset_v] = v.clamp(0, 255) as u8;
+            }
+        }
+    }
+
+    Some(buffer)
+}
+
+fn spawn_remote_video(
+    track: livekit::prelude::RemoteVideoTrack,
+    identity: String,
+    source: CallVideoSource,
+    events: mpsc::UnboundedSender<CallEvent>,
+) {
+    let rtc_track = track.rtc_track();
+    tokio::spawn(async move {
+        let mut stream = NativeVideoStream::new(rtc_track);
+        let mut last_frame = Instant::now() - Duration::from_secs(1);
+        while let Some(frame) = stream.next().await {
+            if last_frame.elapsed() < Duration::from_millis(180) {
+                continue;
+            }
+            last_frame = Instant::now();
+            let Some(buffer) = frame.buffer.as_i420() else { continue; };
+            if let Some(jpeg) = i420_to_jpeg(buffer) {
+                let _ = events.send(CallEvent::VideoFrame {
+                    identity: identity.clone(),
+                    source,
+                    jpeg,
+                });
+            }
+        }
+        let _ = events.send(CallEvent::VideoTrackRemoved { identity, source });
+    });
+}
+
+fn i420_to_jpeg(buffer: &I420Buffer) -> Option<Vec<u8>> {
+    let width = buffer.width();
+    let height = buffer.height();
+    if width == 0 || height == 0 { return None; }
+    let (y_plane, u_plane, v_plane) = buffer.data();
+    let (stride_y, stride_u, stride_v) = buffer.strides();
+    let mut rgb = vec![0u8; (width * height * 3) as usize];
+
+    for row in 0..height as usize {
+        for col in 0..width as usize {
+            let y = y_plane[row * stride_y as usize + col] as i32 - 16;
+            let u = u_plane[(row / 2) * stride_u as usize + col / 2] as i32 - 128;
+            let v = v_plane[(row / 2) * stride_v as usize + col / 2] as i32 - 128;
+            let c = y.max(0) * 298;
+            let offset = (row * width as usize + col) * 3;
+            rgb[offset] = ((c + 409 * v + 128) >> 8).clamp(0, 255) as u8;
+            rgb[offset + 1] = ((c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
+            rgb[offset + 2] = ((c + 516 * u + 128) >> 8).clamp(0, 255) as u8;
+        }
+    }
+
+    let image = image::RgbImage::from_raw(width, height, rgb)?;
+    let image = image::imageops::thumbnail(&image, 640, 360);
+    let mut jpeg = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut jpeg);
+    image::DynamicImage::ImageRgb8(image)
+        .write_to(&mut cursor, image::ImageFormat::Jpeg)
+        .ok()?;
+    Some(jpeg)
 }
