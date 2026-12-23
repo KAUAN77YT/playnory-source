@@ -1155,13 +1155,15 @@ impl PlaynoryDesktop {
             }
         }
 
-        div().w(px(292.0)).flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
+        div().w(px(292.0)).h_full().min_h(px(0.0)).overflow_hidden()
+            .flex_none().flex().flex_col().gap_3().p_3().bg(rgb(colors.panel))
             .child(section_heading("Canais", &community_name, colors))
-            .child(small_label("CANAIS DE TEXTO", colors))
-            .child(text_channels)
-            .child(small_label("CANAIS DE VOZ", colors))
-            .child(voice_channels)
-            .child(div().flex_1())
+            .child(div().flex_1().min_h(px(0.0)).overflow_y_scroll()
+                .flex().flex_col().gap_3()
+                .child(small_label("CANAIS DE TEXTO", colors))
+                .child(text_channels)
+                .child(small_label("CANAIS DE VOZ", colors))
+                .child(voice_channels))
             .child(text_action(
                 if self.channel_messages_loading { "Atualizando conversa..." } else { "Atualizar conversa" },
                 "refresh-channel-messages",
@@ -1359,7 +1361,8 @@ impl PlaynoryDesktop {
             }
         }).unwrap_or_else(|| "Selecione um canal no painel lateral".to_string());
 
-        let mut content = div().flex_1().flex().flex_col().gap_3().p_4();
+        let mut content = div().flex_1().min_h(px(0.0)).overflow_hidden()
+            .flex().flex_col().gap_3().p_4();
         if self.community_channels_loading {
             content = content.child(info_card(
                 "Carregando canais",
@@ -1396,7 +1399,9 @@ impl PlaynoryDesktop {
                 .child(div().text_lg().text_color(rgb(colors.text)).child("O início de uma conversa."))
                 .child(div().text_sm().text_color(rgb(colors.muted)).child("Envie a primeira mensagem neste canal.")));
         } else {
-            let mut messages = div().flex_1().flex().flex_col().gap_3();
+            let mut messages = div().id("community-message-history")
+                .flex_1().min_h(px(0.0)).overflow_y_scroll()
+                .flex().flex_col().gap_3();
             for message in &self.channel_messages {
                 let username = message.profile.as_ref()
                     .map(|profile| profile.username.clone())
@@ -1503,7 +1508,8 @@ impl PlaynoryDesktop {
             }
         }
 
-        div().flex_1().flex().flex_col().bg(rgb(colors.background))
+        div().flex_1().min_h(px(0.0)).overflow_hidden()
+            .flex().flex_col().bg(rgb(colors.background))
             .child(page_header(
                 "Comunidade",
                 format!("{} · {}", community_name, channel_label),
@@ -1565,7 +1571,8 @@ impl Render for PlaynoryDesktop {
                         .text_xs().text_color(rgb(colors.muted)).child("DESKTOP BETA"))
                     .child(header_action_button("Notificações", "header-notifications", HeaderAction::Notifications, colors, cx))
                     .child(profile_header_button(&profile_name, profile_avatar.as_deref(), colors, cx))))
-            .child(div().flex_1().flex().gap_3().p_3()
+            .child(div().flex_1().min_h(px(0.0)).overflow_hidden()
+                .flex().gap_3().p_3()
                 .child(self.render_context_panel(colors, cx))
                 .child(self.render_main_content(colors, cx)))
             .child(dock);
