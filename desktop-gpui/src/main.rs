@@ -1,6 +1,6 @@
 use gpui::{
-    App, Bounds, Context, Render, Window, WindowBounds, WindowOptions, div, img, prelude::*, px,
-    rgb, size,
+    App, AssetSource, Bounds, Context, Render, SharedString, Window, WindowBounds, WindowOptions,
+    div, img, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 mod theme;
@@ -9,14 +9,36 @@ use futures::{FutureExt as _, TryStreamExt as _, future::BoxFuture};
 use futures_lite::io::AsyncReadExt as _;
 use gpui_kit::http_client::{AsyncBody, HttpClient, RedirectPolicy, Request, Response, Url, http::HeaderValue};
 use gpui_kit::base::input::{Input, InputEditorStyle, InputState};
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::assets::{Assets as ComponentAssets, IconName as AssetIconName, icon_assets};
+use gpui_kit::component::{Icon, IconName as ComponentIconName};
 use playnory_native_core::{
     auth::SupabaseAuthClient,
     playnory_auth_session::{ActiveSession, AuthSessionManager, SignUpOutcome},
     social::{Community, Friendship, SocialProfile, SupabaseSocialClient},
     supabase_config::SupabaseConfig,
 };
-use std::sync::{Arc, LazyLock};
+use std::{borrow::Cow, sync::{Arc, LazyLock}};
+
+icon_assets!(PlaynoryExtraIcons, [MessageCircle, Sparkles, Crosshair, Film]);
+
+struct PlaynoryAssets;
+
+impl AssetSource for PlaynoryAssets {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = PlaynoryExtraIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        ComponentAssets.load(path)
+    }
+
+    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
+        let mut paths = ComponentAssets.list(path)?;
+        paths.extend(PlaynoryExtraIcons.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
 
 
 // GPUI no Windows/Linux usa um HttpClient nulo por padrão. Este adaptador
@@ -848,10 +870,10 @@ impl Render for PlaynoryDesktop {
 
         let mut dock = div().h(px(76.0)).w_full().flex_none().flex().items_center().justify_start().gap_2().px_3()
             .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel))
-            .child(dock_button("Amigos & PV", "☷", Section::Friends, self.section, "dock-friends", colors, cx))
-            .child(dock_button("Squad IQ", "✧", Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
-            .child(dock_button("Squad Board", "⌖", Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
-            .child(dock_button("Replay Room", "▣", Section::ReplayRoom, self.section, "dock-replay", colors, cx))
+            .child(dock_button("Amigos & PV", AssetIconName::MessageCircle, Section::Friends, self.section, "dock-friends", colors, cx))
+            .child(dock_button("Squad IQ", AssetIconName::Sparkles, Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
+            .child(dock_button("Squad Board", AssetIconName::Crosshair, Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
+            .child(dock_button("Replay Room", AssetIconName::Film, Section::ReplayRoom, self.section, "dock-replay", colors, cx))
             .child(div().w(px(1.0)).h(px(42.0)).mx_1().bg(rgb(colors.border)));
 
         for (index, community) in self.communities.iter().enumerate() {
@@ -1196,7 +1218,7 @@ fn channel_button(label: &'static str, channel: &'static str, selected_channel: 
 }
 
 fn bot_icon(dimension: f32, color: u32) -> gpui::AnyElement {
-    Icon::new(IconName::Bot)
+    Icon::new(ComponentIconName::Bot)
         .with_size(px(dimension))
         .text_color(rgb(color))
         .into_any_element()
@@ -1204,7 +1226,7 @@ fn bot_icon(dimension: f32, color: u32) -> gpui::AnyElement {
 
 fn dock_button(
     label: &'static str,
-    glyph: &'static str,
+    glyph: AssetIconName,
     target: Section,
     active_section: Section,
     id: &'static str,
@@ -1220,7 +1242,7 @@ fn dock_button(
             .bg(rgb(if selected { colors.active } else { colors.card }))
             .hover(|style| style.bg(rgb(colors.hover)))
             .text_lg().text_color(rgb(if selected { colors.text } else { colors.muted }))
-            .child(glyph))
+            .child(Icon::new(glyph).with_size(px(20.0)).text_color(rgb(if selected { colors.text } else { colors.muted }))))
         .child(div().text_xs().text_color(rgb(if selected { colors.text } else { colors.muted })).child(label))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.section = target;
@@ -1345,7 +1367,7 @@ fn header_action_button(label: &'static str, id: &'static str, action: HeaderAct
 
 fn main() {
     let _native_core_version = playnory_native_core::CORE_VERSION;
-    application().with_assets(gpui_kit::assets::Assets).run(|cx: &mut App| {
+    application().with_assets(PlaynoryAssets).run(|cx: &mut App| {
         gpui_kit::init(cx);
         let http_client = PlaynoryHttpClient::new().expect("Não foi possível configurar HTTP para as imagens da Playnory");
         cx.set_http_client(Arc::new(http_client));
