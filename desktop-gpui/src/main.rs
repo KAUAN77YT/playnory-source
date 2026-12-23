@@ -693,6 +693,8 @@ impl PlaynoryDesktop {
                 "Buscando suas comunidades.",
                 colors,
             ));
+        } else if let Some(error) = self.communities_feedback.as_ref() {
+            text_channels = text_channels.child(feedback_card(error.clone(), colors));
         } else if selected_community.is_none() {
             text_channels = text_channels.child(info_card(
                 "Nenhuma comunidade selecionada",
@@ -1183,10 +1185,10 @@ fn feedback_card(message: String, colors: Colors) -> impl IntoElement {
         .text_xs().text_color(rgb(0xFFB9A8)).child(message)
 }
 
-fn section_heading(title: &'static str, subtitle: &'static str, colors: Colors) -> impl IntoElement {
+fn section_heading(title: &'static str, subtitle: impl Into<String>, colors: Colors) -> impl IntoElement {
     div().flex().flex_col().gap_1()
         .child(div().text_lg().text_color(rgb(colors.text)).child(title))
-        .child(div().text_xs().text_color(rgb(colors.muted)).child(subtitle))
+        .child(div().text_xs().text_color(rgb(colors.muted)).child(subtitle.into()))
 }
 
 fn page_header(title: &'static str, subtitle: impl Into<String>, colors: Colors) -> impl IntoElement {
