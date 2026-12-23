@@ -3,6 +3,8 @@ use gpui::{
     rgb, size,
 };
 use gpui_platform::application;
+mod theme;
+use theme::{AppearanceMode, AppearanceSettings, Colors, ThemePreset};
 use futures::{FutureExt as _, TryStreamExt as _, future::BoxFuture};
 use futures_lite::io::AsyncReadExt as _;
 use gpui_kit::http_client::{AsyncBody, HttpClient, RedirectPolicy, Request, Response, Url, http::HeaderValue};
@@ -121,89 +123,6 @@ enum HeaderAction {
     RefreshSocial,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ThemePreset {
-    Black,
-    Purple,
-    Blue,
-    Green,
-    Red,
-    Pink,
-    Orange,
-    Cyan,
-    White,
-}
-
-impl ThemePreset {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Black => "Preto minimalista",
-            Self::Purple => "Roxo Playnory",
-            Self::Blue => "Azul",
-            Self::Green => "Verde",
-            Self::Red => "Vermelho",
-            Self::Pink => "Rosa",
-            Self::Orange => "Laranja",
-            Self::Cyan => "Ciano",
-            Self::White => "Branco",
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Colors {
-    background: u32,
-    panel: u32,
-    card: u32,
-    hover: u32,
-    active: u32,
-    border: u32,
-    text: u32,
-    muted: u32,
-    accent: u32,
-    accent_text: u32,
-}
-
-impl Colors {
-    fn from_preset(preset: ThemePreset) -> Self {
-        let black = Self {
-            background: 0x0A0B0D,
-            panel: 0x111317,
-            card: 0x171A20,
-            hover: 0x191D24,
-            active: 0x1F232B,
-            border: 0x22262F,
-            text: 0xECEEF2,
-            muted: 0x8B92A0,
-            accent: 0xE6E8EC,
-            accent_text: 0x0A0B0D,
-        };
-
-        match preset {
-            ThemePreset::Black => black,
-            ThemePreset::Purple => Self { accent: 0x7C5CFF, accent_text: 0xFFFFFF, ..black },
-            ThemePreset::Blue => Self { accent: 0x2563EB, accent_text: 0xFFFFFF, ..black },
-            ThemePreset::Green => Self { accent: 0x1F8A5B, accent_text: 0xFFFFFF, ..black },
-            ThemePreset::Red => Self { accent: 0xD93848, accent_text: 0xFFFFFF, ..black },
-            ThemePreset::Pink => Self { accent: 0xE04F9F, accent_text: 0xFFFFFF, ..black },
-            ThemePreset::Orange => Self { accent: 0xE86A17, accent_text: 0xFFFFFF, ..black },
-            ThemePreset::Cyan => Self { accent: 0x0891B2, accent_text: 0xFFFFFF, ..black },
-            ThemePreset::White => Self {
-                background: 0xF4F5F7,
-                panel: 0xFFFFFF,
-                card: 0xEAECF0,
-                hover: 0xE1E4E9,
-                active: 0xDDE1E8,
-                border: 0xD5D9E1,
-                text: 0x171A20,
-                muted: 0x626B7A,
-                accent: 0x181A20,
-                accent_text: 0xFFFFFF,
-            },
-        }
-    }
-}
-
 fn make_auth_input(
     window: &mut Window,
     cx: &mut Context<PlaynoryDesktop>,
@@ -234,11 +153,12 @@ struct PlaynoryDesktop {
     profile_open: bool,
     assistant_open: bool,
     appearance_open: bool,
-    theme_preset: ThemePreset,
+    appearance: AppearanceSettings,
 
     email_input: gpui::Entity<InputState>,
     password_input: gpui::Entity<InputState>,
     username_input: gpui::Entity<InputState>,
+    custom_accent_input: gpui::Entity<InputState>,
 
     auth_manager: Option<Arc<AuthSessionManager>>,
     auth_config_error: Option<String>,
@@ -261,6 +181,8 @@ impl PlaynoryDesktop {
         let email_input = make_auth_input(window, cx, "Seu e-mail", false);
         let password_input = make_auth_input(window, cx, "Sua senha", true);
         let username_input = make_auth_input(window, cx, "Nome de jogador", false);
+        let custom_accent_input = make_auth_input(window, cx, "Ex.: #E6E8EC", false);
+        let appearance = AppearanceSettings::load();
 
         let (auth_manager, auth_config_error) =
             match SupabaseConfig::from_build_environment() {
@@ -287,11 +209,12 @@ impl PlaynoryDesktop {
             profile_open: false,
             assistant_open: false,
             appearance_open: false,
-            theme_preset: ThemePreset::Black,
+            appearance,
 
             email_input,
             password_input,
             username_input,
+            custom_accent_input,
 
             auth_manager,
             auth_config_error,
@@ -807,7 +730,7 @@ impl Render for PlaynoryDesktop {
             return self.render_auth_screen(cx).into_any_element();
         }
 
-        let colors = Colors::from_preset(self.theme_preset);
+        let colors = self.appearance.colors();
         let profile_name = self.current_profile.as_ref()
             .map(|profile| profile.username.clone())
             .unwrap_or_else(|| "Perfil".to_string());
@@ -821,13 +744,14 @@ impl Render for PlaynoryDesktop {
             .unwrap_or_else(|| "Não disponível".to_string());
         let account_email = "Conta autenticada".to_string();
 
-        let dock = div().h(px(76.0)).flex_none().flex().items_center().justify_center().gap_2().px_3().bg(rgb(colors.background))
-            .child(dock_button("Amigos & PV", Section::Friends, self.section, "dock-friends", colors, cx))
-            .child(dock_button("Squad IQ", Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
-            .child(dock_button("Squad Board", Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
-            .child(dock_button("Replay Room", Section::ReplayRoom, self.section, "dock-replay", colors, cx))
+        let dock = div().h(px(76.0)).flex_none().flex().items_center().justify_center().gap_2().px_3()
+            .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel))
+            .child(dock_button("♙  Amigos & PV", Section::Friends, self.section, "dock-friends", colors, cx))
+            .child(dock_button("✦  Squad IQ", Section::SquadIq, self.section, "dock-squad-iq", colors, cx))
+            .child(dock_button("▦  Squad Board", Section::SquadBoard, self.section, "dock-squad-board", colors, cx))
+            .child(dock_button("▶  Replay Room", Section::ReplayRoom, self.section, "dock-replay", colors, cx))
             .child(div().w(px(1.0)).h(px(30.0)).bg(rgb(colors.border)))
-            .child(dock_button("Comunidades", Section::Communities, self.section, "dock-communities", colors, cx));
+            .child(dock_button("◈  Comunidades", Section::Communities, self.section, "dock-communities", colors, cx));
 
         let mut root = div().size_full().flex().flex_col().bg(rgb(colors.background)).text_color(rgb(colors.text))
             .child(div().h(px(72.0)).flex_none().flex().items_center().gap_4().px_5().bg(rgb(colors.panel))
@@ -838,6 +762,8 @@ impl Render for PlaynoryDesktop {
                         .child(div().text_xs().text_color(rgb(colors.muted)).child("Jogue junto. Fique conectado."))))
                 .child(div().flex_1())
                 .child(div().flex().items_center().gap_2()
+                    .child(div().px_2().py_1().rounded_md().bg(rgb(colors.card)).border_1().border_color(rgb(colors.border))
+                        .text_xs().text_color(rgb(colors.muted)).child("DESKTOP BETA"))
                     .child(header_action_button("Notificações", "header-notifications", HeaderAction::Notifications, colors, cx))
                     .child(profile_header_button(&profile_name, profile_avatar.as_deref(), colors, cx))))
             .child(div().flex_1().flex().gap_3().p_3()
@@ -894,15 +820,39 @@ impl Render for PlaynoryDesktop {
             if self.appearance_open {
                 profile_card = profile_card.child(div().flex().flex_col().gap_2()
                     .child(small_label("TEMAS DISPONÍVEIS", colors))
-                    .child(theme_button("Preto minimalista", ThemePreset::Black, self.theme_preset, colors, cx))
-                    .child(theme_button("Roxo Playnory", ThemePreset::Purple, self.theme_preset, colors, cx))
-                    .child(theme_button("Azul", ThemePreset::Blue, self.theme_preset, colors, cx))
-                    .child(theme_button("Verde", ThemePreset::Green, self.theme_preset, colors, cx))
-                    .child(theme_button("Vermelho", ThemePreset::Red, self.theme_preset, colors, cx))
-                    .child(theme_button("Rosa", ThemePreset::Pink, self.theme_preset, colors, cx))
-                    .child(theme_button("Laranja", ThemePreset::Orange, self.theme_preset, colors, cx))
-                    .child(theme_button("Ciano", ThemePreset::Cyan, self.theme_preset, colors, cx))
-                    .child(theme_button("Branco", ThemePreset::White, self.theme_preset, colors, cx)));
+                    .child(small_label("MODO DE APARÊNCIA", colors))
+                    .child(div().flex().gap_2()
+                        .child(appearance_mode_button("Escuro", AppearanceMode::Dark, self.appearance.mode, colors, cx))
+                        .child(appearance_mode_button("Claro", AppearanceMode::Light, self.appearance.mode, colors, cx)))
+                    .child(small_label("TEMAS DE DESTAQUE", colors))
+                    .child(theme_button("Preto minimalista", ThemePreset::Black, self.appearance.preset, colors, cx))
+                    .child(theme_button("Roxo Playnory", ThemePreset::Purple, self.appearance.preset, colors, cx))
+                    .child(theme_button("Azul", ThemePreset::Blue, self.appearance.preset, colors, cx))
+                    .child(theme_button("Verde", ThemePreset::Green, self.appearance.preset, colors, cx))
+                    .child(theme_button("Vermelho", ThemePreset::Red, self.appearance.preset, colors, cx))
+                    .child(theme_button("Rosa", ThemePreset::Pink, self.appearance.preset, colors, cx))
+                    .child(theme_button("Laranja", ThemePreset::Orange, self.appearance.preset, colors, cx))
+                    .child(theme_button("Ciano", ThemePreset::Cyan, self.appearance.preset, colors, cx))
+                    .child(theme_button("Branco", ThemePreset::White, self.appearance.preset, colors, cx))
+                    .child(small_label("COR PERSONALIZADA", colors))
+                    .child(input_shell(Input::new(&self.custom_accent_input), colors))
+                    .child(text_action("Aplicar cor personalizada", "appearance-apply-accent", colors)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let value = this.custom_accent_input.read(cx).value().to_string();
+                            if this.appearance.set_custom_accent(&value) {
+                                this.appearance.save();
+                            } else {
+                                this.social_feedback = Some("Use uma cor hexadecimal válida, como #7C5CFF.".to_string());
+                            }
+                            cx.notify();
+                        })))
+                    .child(text_action("Restaurar aparência original", "appearance-reset", colors)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.appearance.reset();
+                            this.appearance.save();
+                            this.social_feedback = None;
+                            cx.notify();
+                        })));
             }
             root = root.child(profile_card);
         }
@@ -917,6 +867,7 @@ impl Render for PlaynoryDesktop {
 
 fn brand_mark(colors: Colors) -> impl IntoElement {
     div().w(px(42.0)).h(px(42.0)).flex().items_center().justify_center().rounded_lg()
+        .border_1().border_color(rgb(colors.border))
         .bg(rgb(colors.accent)).text_color(rgb(colors.accent_text)).text_lg().child("P")
 }
 
@@ -1019,6 +970,23 @@ fn profile_header_button(name: &str, avatar_url: Option<&str>, colors: Colors, c
         }))
 }
 
+fn appearance_mode_button(label: &'static str, target: AppearanceMode, active: AppearanceMode, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
+    let id = match target {
+        AppearanceMode::Dark => "appearance-mode-dark",
+        AppearanceMode::Light => "appearance-mode-light",
+    };
+    div().id(id).flex_1().px_3().py_2().rounded_md().border_1()
+        .border_color(rgb(if active == target { colors.accent } else { colors.border }))
+        .bg(rgb(if active == target { colors.active } else { colors.card }))
+        .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
+        .text_sm().text_color(rgb(colors.text)).child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.appearance.mode = target;
+            this.appearance.save();
+            cx.notify();
+        }))
+}
+
 fn theme_button(label: &'static str, target: ThemePreset, active: ThemePreset, colors: Colors, cx: &mut Context<PlaynoryDesktop>) -> impl IntoElement {
     div().id(match target {
         ThemePreset::Black => "theme-black",
@@ -1036,7 +1004,9 @@ fn theme_button(label: &'static str, target: ThemePreset, active: ThemePreset, c
         .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
         .text_sm().text_color(rgb(colors.text)).child(label)
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.theme_preset = target;
+            this.appearance.preset = target;
+            this.appearance.clear_custom_accent();
+            this.appearance.save();
             cx.notify();
         }))
 }
