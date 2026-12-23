@@ -36,6 +36,19 @@ Não use prefixo `VITE_` nesses dois segredos e nunca os coloque no aplicativo, 
 
 A função depende das tabelas `server_members(server_id, user_id)` e `profiles(id, username)`. A consulta de associação deve continuar protegida por RLS, permitindo ao usuário autenticado consultar apenas sua própria associação.
 
+## Migração de segurança das memórias
+
+O arquivo `migrations/20261223201000_secure_assistant_memories.sql` cria a tabela caso ainda não exista, habilita RLS e limita leitura e inserção às linhas do usuário autenticado. Ele também remove políticas antigas da tabela para evitar que permissões permissivas anteriores ampliem o acesso.
+
+Depois de vincular o projeto correto, aplique as migrações revisadas com:
+
+```powershell
+supabase link --project-ref "ID_DO_PROJETO"
+supabase db push
+```
+
+Revise a alteração no banco antes de executar em produção. A função do Assistente usa o cliente autenticado do Supabase; ela não usa a chave administrativa para ler memórias.
+
 ## Desenvolvimento e validação
 
 Instale o Supabase CLI e execute `supabase --help` para consultar os comandos disponíveis. A verificação automatizada da função LiveKit executa `deno check` no GitHub Actions.
