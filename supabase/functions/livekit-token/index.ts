@@ -21,7 +21,7 @@ export default {
         return jsonError("Método não permitido.", 405);
       }
 
-      const userId = ctx.userClaims.sub;
+      const userId = ctx.userClaims?.id;
       if (typeof userId !== "string" || userId.length === 0) {
         return jsonError("Sessão inválida. Entre novamente.", 401);
       }
