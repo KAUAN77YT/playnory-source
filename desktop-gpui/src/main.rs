@@ -512,6 +512,20 @@ impl PlaynoryDesktop {
                                 .map(|channel| channel.id.clone()));
                         app.community_channels = channels;
                         app.community_channels_feedback = None;
+                        if let Some(channel_id) = app.selected_channel.clone() {
+                            let is_voice = app.community_channels.iter()
+                                .find(|channel| channel.id == channel_id)
+                                .and_then(|channel| channel.channel_type.as_deref())
+                                == Some("voice");
+                            if is_voice {
+                                app.channel_messages.clear();
+                                app.channel_messages_loading = false;
+                            } else {
+                                app.load_channel_messages(&channel_id, cx);
+                            }
+                        } else {
+                            app.channel_messages.clear();
+                        }
                     }
                     Err(error) => {
                         app.community_channels.clear();
@@ -538,6 +552,8 @@ impl PlaynoryDesktop {
             self.channel_messages_feedback = None;
             if is_voice {
                 self.channel_messages_loading = false;
+                self.channel_messages.clear();
+                self.channel_messages_feedback = None;
             } else {
                 self.load_channel_messages(&channel_id, cx);
             }
@@ -997,13 +1013,13 @@ impl PlaynoryDesktop {
             .child(div().flex_1())
     }
 
-    fn render_main_content(&self, colors: Colors) -> gpui::AnyElement {
+    fn render_main_content(&self, colors: Colors, cx: &mut Context<Self>) -> gpui::AnyElement {
         match self.section {
             Section::Friends => self.render_friends_content(colors).into_any_element(),
             Section::SquadIq => self.render_squad_iq_content(colors).into_any_element(),
             Section::SquadBoard => self.render_squad_board_content(colors).into_any_element(),
             Section::ReplayRoom => self.render_replay_content(colors).into_any_element(),
-            Section::Communities => self.render_communities_content(colors).into_any_element(),
+            Section::Communities => self.render_communities_content(colors, cx).into_any_element(),
         }
     }
 
@@ -1165,7 +1181,7 @@ impl PlaynoryDesktop {
                 .child(info_card("Anotações da partida", "Registre boas jogadas, decisões e pontos de melhoria.", colors)))
     }
 
-    fn render_communities_content(&self, colors: Colors) -> impl IntoElement {
+    fn render_communities_content(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let selected_community = self.active_community.as_deref()
             .and_then(|id| self.communities.iter().find(|community| community.id == id));
         let community_name = selected_community
@@ -1173,6 +1189,8 @@ impl PlaynoryDesktop {
             .unwrap_or_else(|| "Nenhuma comunidade selecionada".to_string());
         let selected_channel = self.selected_channel.as_deref()
             .and_then(|id| self.community_channels.iter().find(|channel| channel.id == id));
+        let is_voice = selected_channel
+            .and_then(|channel| channel.channel_type.as_deref()) == Some("voice");
         let channel_label = selected_channel.map(|channel| {
             if channel.channel_type.as_deref() == Some("voice") {
                 format!("Canal de voz · {}", channel.name)
@@ -1181,7 +1199,7 @@ impl PlaynoryDesktop {
             }
         }).unwrap_or_else(|| "Selecione um canal no painel lateral".to_string());
 
-        let mut content = div().flex_1().flex().flex_col().gap_3().p_5();
+        let mut content = div().flex_1().flex().flex_col().gap_3().p_4();
         if self.community_channels_loading {
             content = content.child(info_card(
                 "Carregando canais",
@@ -1190,26 +1208,138 @@ impl PlaynoryDesktop {
             ));
         } else if let Some(error) = self.community_channels_feedback.as_ref() {
             content = content.child(feedback_card(error.clone(), colors));
-        } else if let Some(channel) = selected_channel {
-            if channel.channel_type.as_deref() == Some("voice") {
-                content = content.child(info_card(
-                    "Canal de voz",
-                    "Este canal já foi identificado. A conexão de voz e a lista de participantes serão ligadas ao LiveKit na migração de voz.",
-                    colors,
-                ));
-            } else {
-                content = content.child(info_card(
-                    "Mensagens do canal",
-                    "O canal foi carregado da comunidade. A leitura, o envio e a sincronização das mensagens serão migrados na etapa de chat.",
-                    colors,
-                ));
-            }
-        } else {
+        } else if is_voice {
+            content = content.child(info_card(
+                "Canal de voz",
+                "A conexão e os controles de voz deste canal serão ligados ao LiveKit na etapa de migração de chamadas.",
+                colors,
+            ));
+        } else if selected_channel.is_none() {
             content = content.child(info_card(
                 "Escolha um canal",
                 "Selecione um canal de texto ou voz no painel lateral desta comunidade.",
                 colors,
             ));
+        } else if self.channel_messages_loading {
+            content = content.child(info_card(
+                "Carregando conversa",
+                "Buscando as mensagens deste canal.",
+                colors,
+            ));
+        } else if let Some(error) = self.channel_messages_feedback.as_ref() {
+            content = content.child(feedback_card(error.clone(), colors));
+        } else if self.channel_messages.is_empty() {
+            content = content.child(div().flex_1().flex().flex_col().items_center().justify_center().gap_2()
+                .child(div().w(px(56.0)).h(px(56.0)).rounded_full().bg(rgb(colors.card))
+                    .border_1().border_color(rgb(colors.border)).flex().items_center().justify_center()
+                    .text_xl().text_color(rgb(colors.muted)).child("#"))
+                .child(div().text_lg().text_color(rgb(colors.text)).child("O início de uma conversa."))
+                .child(div().text_sm().text_color(rgb(colors.muted)).child("Envie a primeira mensagem neste canal.")));
+        } else {
+            let mut messages = div().flex_1().flex().flex_col().gap_3();
+            for message in &self.channel_messages {
+                let username = message.profile.as_ref()
+                    .map(|profile| profile.username.clone())
+                    .unwrap_or_else(|| "Jogador".to_string());
+                let avatar_url = message.profile.as_ref().and_then(|profile| profile.avatar_url.as_deref());
+                let timestamp = message.created_at.as_deref()
+                    .and_then(|value| value.split('T').nth(1))
+                    .map(|value| value.chars().take(5).collect::<String>())
+                    .unwrap_or_default();
+
+                let mut message_body = div().flex().flex_col().gap_1().flex_1()
+                    .child(div().flex().items_center().gap_2()
+                        .child(div().text_sm().text_color(rgb(colors.text)).child(username))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child(timestamp)));
+
+                if !message.display_text.trim().is_empty() {
+                    message_body = message_body.child(
+                        div().text_sm().text_color(rgb(colors.text)).child(message.display_text.clone())
+                    );
+                }
+
+                if let Some(attachment) = message.attachment.as_ref() {
+                    let mime = attachment.mime_type.as_deref().unwrap_or("");
+                    if mime.starts_with("image/") {
+                        if let Some(url) = message.media_url.as_ref() {
+                            message_body = message_body.child(
+                                img(url.clone())
+                                    .id(format!("channel-message-media-{}", message.id))
+                                    .w(px(360.0)).h(px(260.0)).rounded_md()
+                            );
+                        } else {
+                            message_body = message_body.child(div().text_xs().text_color(rgb(colors.muted))
+                                .child("Anexo indisponível. Verifique as permissões do bucket chat-media."));
+                        }
+                    } else {
+                        message_body = message_body.child(info_card(
+                            "Arquivo anexado",
+                            attachment.name.as_deref().unwrap_or("Vídeo ou arquivo"),
+                            colors,
+                        ));
+                    }
+                }
+
+                messages = messages.child(div().w_full().flex().items_start().gap_3()
+                    .child(avatar_element(avatar_url, &username, 38.0, colors))
+                    .child(message_body));
+            }
+            content = content.child(messages);
+        }
+
+        let can_compose = selected_channel.is_some() && !is_voice;
+        if can_compose {
+            let mut composer = div().w_full().flex().items_center().gap_2().p_3()
+                .border_1().border_color(rgb(colors.border)).rounded_lg().bg(rgb(colors.panel));
+
+            if self.emoji_picker_open {
+                let mut picker = div().w_full().flex().flex_wrap().gap_1().p_2()
+                    .border_1().border_color(rgb(colors.border)).rounded_md().bg(rgb(colors.card));
+                for (index, emoji) in CHAT_EMOJIS.iter().enumerate() {
+                    let emoji_value = *emoji;
+                    picker = picker.child(
+                        div().id(format!("channel-chat-emoji-{index}")).w(px(32.0)).h(px(32.0))
+                            .flex().items_center().justify_center().rounded_md().cursor_pointer()
+                            .hover(|style| style.bg(rgb(colors.hover)))
+                            .text_lg().child(emoji_value)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.append_chat_emoji(emoji_value, window, cx);
+                            }))
+                    );
+                }
+                content = content.child(picker);
+            }
+
+            composer = composer
+                .child(div().id("channel-chat-attach").w(px(40.0)).h(px(42.0))
+                    .flex().items_center().justify_center().rounded_md().bg(rgb(colors.card))
+                    .border_1().border_color(rgb(colors.border)).hover(|style| style.bg(rgb(colors.hover)))
+                    .cursor_pointer().text_lg().text_color(rgb(colors.text))
+                    .child("＋")
+                    .on_click(cx.listener(|this, _, window, cx| this.pick_channel_attachment(window, cx))))
+                .child(div().id("channel-chat-emoji-toggle").w(px(40.0)).h(px(42.0))
+                    .flex().items_center().justify_center().rounded_md().bg(rgb(colors.card))
+                    .border_1().border_color(rgb(if self.emoji_picker_open { colors.accent } else { colors.border }))
+                    .hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
+                    .text_lg().text_color(rgb(colors.text)).child("☺")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.emoji_picker_open = !this.emoji_picker_open;
+                        cx.notify();
+                    })))
+                .child(div().flex_1().h(px(44.0)).px_3().flex().items_center()
+                    .border_1().border_color(rgb(colors.border)).rounded_md().bg(rgb(colors.card))
+                    .child(Input::new(&self.message_input)))
+                .child(div().id("channel-chat-send").px_4().h(px(42.0))
+                    .flex().items_center().justify_center().rounded_md()
+                    .bg(rgb(colors.accent)).hover(|style| style.bg(rgb(colors.hover)))
+                    .text_sm().text_color(rgb(colors.accent_text)).cursor_pointer()
+                    .child(if self.message_sending { "Enviando..." } else if self.media_uploading { "Anexando..." } else { "Enviar" })
+                    .on_click(cx.listener(|this, _, window, cx| this.send_channel_message(window, cx))));
+
+            content = content.child(composer);
+            if self.media_uploading {
+                content = content.child(div().text_xs().text_color(rgb(colors.muted)).child("Enviando anexo para o Supabase..."));
+            }
         }
 
         div().flex_1().flex().flex_col().bg(rgb(colors.background))
@@ -1276,7 +1406,7 @@ impl Render for PlaynoryDesktop {
                     .child(profile_header_button(&profile_name, profile_avatar.as_deref(), colors, cx))))
             .child(div().flex_1().flex().gap_3().p_3()
                 .child(self.render_context_panel(colors, cx))
-                .child(self.render_main_content(colors)))
+                .child(self.render_main_content(colors, cx)))
             .child(dock);
 
         if self.assistant_open {
@@ -1595,8 +1725,7 @@ fn channel_button(
         .text_color(rgb(if selected { colors.text } else { colors.muted }))
         .child(format!("{}  {}", if is_voice { "♫" } else { "#" }, label))
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.selected_channel = Some(selected_id.clone());
-            cx.notify();
+            this.select_channel(selected_id.clone(), cx);
         }))
 }
 fn bot_icon(dimension: f32, color: u32) -> gpui::AnyElement {
