@@ -1580,8 +1580,8 @@ impl Render for PlaynoryDesktop {
 
         if self.assistant_open {
             let mut assistant_messages = div().id("assistant-chat-history")
-                .flex_1().min_h(px(0.0)).overflow_y_scrollbar()
-                .track_scroll(&self.assistant_scroll_handle)
+                .flex_1().min_h(px(0.0)).track_scroll(&self.assistant_scroll_handle)
+                .overflow_y_scrollbar()
                 .flex().flex_col().gap_2().p_2();
             for message in &self.assistant_messages {
                 let bubble = div().max_w(px(300.0)).p_3().rounded_lg()
