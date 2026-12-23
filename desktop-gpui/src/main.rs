@@ -2084,7 +2084,7 @@ impl PlaynoryDesktop {
 }
 
 impl Render for PlaynoryDesktop {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         if self.auth_session.is_none() {
             return self.render_auth_screen(cx).into_any_element();
         }
