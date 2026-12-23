@@ -10,7 +10,7 @@ use futures_lite::io::AsyncReadExt as _;
 use gpui_kit::http_client::{AsyncBody, HttpClient, RedirectPolicy, Request, Response, Url, http::HeaderValue};
 use gpui_kit::base::input::{Input, InputEditorStyle, InputEvent, InputState};
 use gpui_kit::assets::Assets as ComponentAssets;
-use gpui_kit::gpui_component::scroll::ScrollableElement;
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Icon, IconName as ComponentIconName, Sizable as _};
 use playnory_native_core::{
     assistant::{AssistantHistoryItem, SupabaseAssistantClient},
