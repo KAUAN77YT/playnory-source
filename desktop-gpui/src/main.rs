@@ -1,8 +1,8 @@
 mod call;
-use call::{CallController, CallEvent, CallParticipant};
+use call::{CallController, CallEvent, CallParticipant, CallVideoSource};
 
 use gpui::{
-    App, AssetSource, Bounds, Context, Render, ScrollHandle, SharedString, Window, WindowBounds, WindowOptions,
+    App, AssetSource, Bounds, Context, Image, ImageFormat, Render, ScrollHandle, SharedString, Window, WindowBounds, WindowOptions,
     div, img, prelude::*, px, rgb, size, PathPromptOptions,
 };
 use gpui_platform::application;
@@ -22,7 +22,7 @@ use playnory_native_core::{
     social::{ChannelMessage, Community, CommunityChannel, Friendship, SocialProfile, SupabaseSocialClient},
     supabase_config::SupabaseConfig,
 };
-use std::{borrow::Cow, sync::{Arc, LazyLock}};
+use std::{borrow::Cow, collections::HashMap, sync::{Arc, LazyLock}};
 
 const CHAT_EMOJIS: [&str; 32] = [
     "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣",
@@ -254,6 +254,12 @@ struct PlaynoryDesktop {
     call_notice: Option<String>,
     call_participants_open: bool,
     call_hand_raised: bool,
+    call_camera_enabled: bool,
+    call_screen_share_enabled: bool,
+    call_share_options_open: bool,
+    call_share_quality: String,
+    call_capture_window: bool,
+    call_video_frames: HashMap<String, Arc<Image>>,
 }
 
 impl PlaynoryDesktop {
@@ -351,6 +357,12 @@ impl PlaynoryDesktop {
             call_notice: None,
             call_participants_open: true,
             call_hand_raised: false,
+            call_camera_enabled: false,
+            call_screen_share_enabled: false,
+            call_share_options_open: false,
+            call_share_quality: "720p30".to_string(),
+            call_capture_window: false,
+            call_video_frames: HashMap::new(),
         };
 
         let message_input_for_events = app.message_input.clone();
@@ -759,6 +771,32 @@ impl PlaynoryDesktop {
                         CallEvent::DeafenedChanged(deafened) => {
                             app.call_deafened = deafened;
                         }
+                        CallEvent::CameraChanged(enabled) => {
+                            app.call_camera_enabled = enabled;
+                        }
+                        CallEvent::ScreenShareChanged(enabled) => {
+                            app.call_screen_share_enabled = enabled;
+                            if !enabled {
+                                app.call_share_options_open = false;
+                            }
+                        }
+                        CallEvent::VideoFrame { identity, source, jpeg } => {
+                            let kind = match source {
+                                CallVideoSource::Camera => "camera",
+                                CallVideoSource::Screen => "screen",
+                            };
+                            app.call_video_frames.insert(
+                                format!("{identity}:{kind}"),
+                                Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpeg)),
+                            );
+                        }
+                        CallEvent::VideoTrackRemoved { identity, source } => {
+                            let kind = match source {
+                                CallVideoSource::Camera => "camera",
+                                CallVideoSource::Screen => "screen",
+                            };
+                            app.call_video_frames.remove(&format!("{identity}:{kind}"));
+                        }
                         CallEvent::Tick(seconds) => {
                             app.call_seconds = seconds;
                         }
@@ -771,7 +809,11 @@ impl PlaynoryDesktop {
                             app.call_controller = None;
                             app.call_microphone_enabled = false;
                             app.call_deafened = false;
+                            app.call_camera_enabled = false;
+                            app.call_screen_share_enabled = false;
+                            app.call_share_options_open = false;
                             app.call_participants.clear();
+                            app.call_video_frames.clear();
                             app.call_notice = Some(message);
                         }
                         CallEvent::Disconnected => {
@@ -781,7 +823,11 @@ impl PlaynoryDesktop {
                             app.call_microphone_enabled = false;
                             app.call_deafened = false;
                             app.call_hand_raised = false;
+                            app.call_camera_enabled = false;
+                            app.call_screen_share_enabled = false;
+                            app.call_share_options_open = false;
                             app.call_participants.clear();
+                            app.call_video_frames.clear();
                             app.call_seconds = 0;
                         }
                     }
@@ -789,6 +835,30 @@ impl PlaynoryDesktop {
                 });
             }
         }).detach();
+    }
+
+    fn set_call_camera(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Some(controller) = self.call_controller.as_ref() {
+            controller.set_camera(enabled);
+            self.call_notice = Some(if enabled {
+                "Ativando câmera...".to_string()
+            } else {
+                "Desativando câmera...".to_string()
+            });
+            cx.notify();
+        }
+    }
+
+    fn set_call_screen_share(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Some(controller) = self.call_controller.as_ref() {
+            controller.set_screen_share(enabled, self.call_share_quality.clone(), self.call_capture_window);
+            self.call_notice = Some(if enabled {
+                "Preparando transmissão...".to_string()
+            } else {
+                "Encerrando transmissão...".to_string()
+            });
+            cx.notify();
+        }
     }
 
     fn leave_call(&mut self, cx: &mut Context<Self>) {
