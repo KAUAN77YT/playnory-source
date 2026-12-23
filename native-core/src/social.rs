@@ -57,6 +57,16 @@ pub struct Community {
     pub owner_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct CommunityChannel {
+    pub id: String,
+    pub server_id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub channel_type: Option<String>,
+    pub created_at: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct ServerMemberRow {
     servers: Option<Community>,
@@ -147,6 +157,25 @@ impl SupabaseSocialClient {
 
         let rows: Vec<ServerMemberRow> = Self::parse(response)?;
         Ok(rows.into_iter().filter_map(|row| row.servers).collect())
+    }
+
+    pub fn load_channels(
+        &self,
+        token: &str,
+        server_id: &str,
+    ) -> Result<Vec<CommunityChannel>, SocialError> {
+        let server_filter = format!("eq.{server_id}");
+        let response = self
+            .request(token, "channels")
+            .query(&[
+                ("select", "id,server_id,name,type,created_at"),
+                ("server_id", server_filter.as_str()),
+                ("order", "created_at.asc"),
+            ])
+            .send()
+            .map_err(SocialError::Network)?;
+
+        Self::parse(response)
     }
 
     pub fn load_friendships(
