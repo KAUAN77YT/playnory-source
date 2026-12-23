@@ -1345,7 +1345,7 @@ fn header_action_button(label: &'static str, id: &'static str, action: HeaderAct
 
 fn main() {
     let _native_core_version = playnory_native_core::CORE_VERSION;
-    application().run(|cx: &mut App| {
+    application().with_assets(gpui_kit::assets::Assets).run(|cx: &mut App| {
         gpui_kit::init(cx);
         let http_client = PlaynoryHttpClient::new().expect("Não foi possível configurar HTTP para as imagens da Playnory");
         cx.set_http_client(Arc::new(http_client));
