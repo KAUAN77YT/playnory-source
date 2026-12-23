@@ -832,7 +832,31 @@ async fn start_screen_capture(
         .map_err(|error| format!("Não foi possível iniciar a captura: {error}"))?;
 
     match ready_rx.await {
-        Ok(Ok(())) => Ok(VideoCaptureHandle { stop_signal, publication, audio_stop_signal: None, audio_publication: None }),
+        Ok(Ok(())) => {
+            let audio = if include_audio {
+                match start_system_audio_capture(room).await {
+                    Ok(handle) => Some(handle),
+                    Err(error) => {
+                        let _ = events.send(CallEvent::Notice(format!(
+                            "Tela compartilhada sem áudio do dispositivo: {error}"
+                        )));
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            let (audio_stop_signal, audio_publication) = audio
+                .map(|handle| (Some(handle.stop_signal), Some(handle.publication)))
+                .unwrap_or((None, None));
+            let _ = display_name;
+            Ok(VideoCaptureHandle {
+                stop_signal,
+                publication,
+                audio_stop_signal,
+                audio_publication,
+            })
+        }
         Ok(Err(error)) => {
             stop_signal.store(true, Ordering::Release);
             let _ = room.local_participant().unpublish_track(&publication.sid()).await;
@@ -849,7 +873,7 @@ async fn start_screen_capture(
 #[cfg(target_os = "windows")]
 async fn start_camera_capture(
     room: &Room,
-    display_name: &str,
+    _display_name: &str,
     events: mpsc::UnboundedSender<CallEvent>,
 ) -> Result<VideoCaptureHandle, String> {
     use nokhwa::{
@@ -883,7 +907,6 @@ async fn start_camera_capture(
     let source_thread = source.clone();
     let preview_events = events.clone();
     let local_identity = room.local_participant().identity().to_string();
-    let _local_name = display_name.to_string();
 
     thread::Builder::new()
         .name("playnory-camera-capture".to_string())
@@ -902,6 +925,9 @@ async fn start_camera_capture(
                 let _ = ready_tx.send(Err(format!("Não foi possível abrir a câmera: {error}")));
                 return;
             }
+            let camera_format = camera.camera_format();
+            let input_width = camera_format.width();
+            let input_height = camera_format.height();
             let _ = ready_tx.send(Ok(()));
 
             let mut last_preview = Instant::now() - Duration::from_secs(1);
@@ -946,22 +972,12 @@ async fn start_camera_capture(
         .map_err(|error| format!("Não foi possível iniciar a câmera: {error}"))?;
 
     match ready_rx.await {
-        Ok(Ok(())) => {
-            let audio = if include_audio {
-                match start_system_audio_capture(room).await {
-                    Ok(handle) => Some(handle),
-                    Err(error) => {
-                        let _ = events.send(CallEvent::Notice(format!("Tela compartilhada sem áudio do dispositivo: {error}")));
-                        None
-                    }
-                }
-            } else { None };
-            let (audio_stop_signal, audio_publication) = audio
-                .map(|handle| (Some(handle.stop_signal), Some(handle.publication)))
-                .unwrap_or((None, None));
-            let _ = display_name;
-            Ok(VideoCaptureHandle { stop_signal, publication, audio_stop_signal, audio_publication })
-        },
+        Ok(Ok(())) => Ok(VideoCaptureHandle {
+            stop_signal,
+            publication,
+            audio_stop_signal: None,
+            audio_publication: None,
+        }),
         Ok(Err(error)) => {
             stop_signal.store(true, Ordering::Release);
             let _ = room.local_participant().unpublish_track(&publication.sid()).await;
