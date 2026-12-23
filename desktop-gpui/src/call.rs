@@ -51,9 +51,16 @@ pub enum CallVideoSource {
 }
 
 #[derive(Clone, Debug)]
+pub struct CallCaptureSource {
+    pub id: u64,
+    pub title: String,
+}
+
+#[derive(Clone, Debug)]
 pub enum CallEvent {
     Connected,
     Participants(Vec<CallParticipant>),
+    CaptureSources { capture_window: bool, sources: Vec<CallCaptureSource> },
     MicrophoneChanged(bool),
     DeafenedChanged(bool),
     CameraChanged(bool),
@@ -70,8 +77,9 @@ pub enum CallEvent {
 pub enum CallCommand {
     SetMicrophone(bool),
     SetDeafened(bool),
+    ListCaptureSources(bool),
     SetCamera(bool),
-    SetScreenShare { enabled: bool, quality: String, capture_window: bool, include_audio: bool },
+    SetScreenShare { enabled: bool, quality: String, capture_window: bool, capture_source_id: Option<u64>, include_audio: bool },
     Leave,
 }
 
@@ -117,12 +125,29 @@ impl CallController {
         let _ = self.commands.send(CallCommand::SetDeafened(deafened));
     }
 
+    pub fn list_capture_sources(&self, capture_window: bool) {
+        let _ = self.commands.send(CallCommand::ListCaptureSources(capture_window));
+    }
+
     pub fn set_camera(&self, enabled: bool) {
         let _ = self.commands.send(CallCommand::SetCamera(enabled));
     }
 
-    pub fn set_screen_share(&self, enabled: bool, quality: String, capture_window: bool, include_audio: bool) {
-        let _ = self.commands.send(CallCommand::SetScreenShare { enabled, quality, capture_window, include_audio });
+    pub fn set_screen_share(
+        &self,
+        enabled: bool,
+        quality: String,
+        capture_window: bool,
+        capture_source_id: Option<u64>,
+        include_audio: bool,
+    ) {
+        let _ = self.commands.send(CallCommand::SetScreenShare {
+            enabled,
+            quality,
+            capture_window,
+            capture_source_id,
+            include_audio,
+        });
     }
 
     pub fn leave(&self) {
@@ -239,6 +264,13 @@ async fn run_call(
                             let _ = events.send(CallEvent::DeafenedChanged(value));
                         }
                     }
+                    Some(CallCommand::ListCaptureSources(capture_window)) => {
+                        let sources = enumerate_capture_sources(capture_window);
+                        let _ = events.send(CallEvent::CaptureSources {
+                            capture_window,
+                            sources,
+                        });
+                    }
                     Some(CallCommand::SetCamera(enabled)) => {
                         if enabled && camera_capture.is_none() {
                             match start_camera_capture(&room, &display_name, events.clone()).await {
@@ -261,9 +293,9 @@ async fn run_call(
                             publish_participants(&room, &display_name, microphone_enabled, &events);
                         }
                     }
-                    Some(CallCommand::SetScreenShare { enabled, quality, capture_window, include_audio }) => {
+                    Some(CallCommand::SetScreenShare { enabled, quality, capture_window, capture_source_id, include_audio }) => {
                         if enabled && screen_capture.is_none() {
-                            match start_screen_capture(&room, &quality, capture_window, include_audio, &display_name, events.clone()).await {
+                            match start_screen_capture(&room, &quality, capture_window, capture_source_id, include_audio, &display_name, events.clone()).await {
                                 Ok(handle) => {
                                     screen_capture = Some(handle);
                                     let _ = events.send(CallEvent::ScreenShareChanged(true));
@@ -701,6 +733,28 @@ async fn start_system_audio_capture(_room: &Room) -> Result<SystemAudioCaptureHa
     Err("O áudio do dispositivo está disponível nesta versão para Windows.".to_string())
 }
 
+fn enumerate_capture_sources(capture_window: bool) -> Vec<CallCaptureSource> {
+    let source_type = if capture_window {
+        DesktopCaptureSourceType::Window
+    } else {
+        DesktopCaptureSourceType::Screen
+    };
+    let mut options = DesktopCapturerOptions::new(source_type);
+    options.set_include_cursor(true);
+    let Some(capturer) = DesktopCapturer::new(options) else {
+        return Vec::new();
+    };
+    let mut sources = capturer.get_source_list().into_iter()
+        .map(|source| CallCaptureSource {
+            id: source.id(),
+            title: source.title(),
+        })
+        .filter(|source| !source.title.trim().is_empty())
+        .collect::<Vec<_>>();
+    sources.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    sources
+}
+
 fn quality_resolution(quality: &str) -> (u32, u32, u64) {
     match quality {
         "4k120" => (3840, 2160, 120),
@@ -716,6 +770,7 @@ async fn start_screen_capture(
     room: &Room,
     quality: &str,
     capture_window: bool,
+    capture_source_id: Option<u64>,
     include_audio: bool,
     display_name: &str,
     events: mpsc::UnboundedSender<CallEvent>,
@@ -761,11 +816,15 @@ async fn start_screen_capture(
             };
 
             let sources = capturer.get_source_list();
-            let Some(selected_source) = sources.first().cloned() else {
+            let selected_source = match capture_source_id {
+                Some(source_id) => sources.into_iter().find(|source| source.id() == source_id),
+                None => sources.into_iter().next(),
+            };
+            let Some(selected_source) = selected_source else {
                 let _ = ready_tx.send(Err(if capture_window {
-                    "Nenhuma janela disponível para compartilhar.".to_string()
+                    "A janela selecionada não está mais disponível. Atualize a lista e tente novamente.".to_string()
                 } else {
-                    "Nenhuma tela disponível para compartilhar.".to_string()
+                    "A tela selecionada não está mais disponível. Atualize a lista e tente novamente.".to_string()
                 }));
                 return;
             };
