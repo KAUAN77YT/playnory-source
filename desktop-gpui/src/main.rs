@@ -154,6 +154,7 @@ struct PlaynoryDesktop {
     assistant_open: bool,
     appearance_open: bool,
     appearance: AppearanceSettings,
+    appearance_feedback: Option<String>,
 
     email_input: gpui::Entity<InputState>,
     password_input: gpui::Entity<InputState>,
@@ -210,6 +211,7 @@ impl PlaynoryDesktop {
             assistant_open: false,
             appearance_open: false,
             appearance,
+            appearance_feedback: None,
 
             email_input,
             password_input,
@@ -389,7 +391,7 @@ impl PlaynoryDesktop {
     }
 
     fn render_auth_screen(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let colors = Colors::from_preset(ThemePreset::Black);
+        let colors = self.appearance.colors();
         let title = match self.auth_mode {
             AuthMode::SignIn => "Bem-vindo de volta",
             AuthMode::SignUp => "Crie sua conta",
@@ -819,7 +821,7 @@ impl Render for PlaynoryDesktop {
 
             if self.appearance_open {
                 profile_card = profile_card.child(div().flex().flex_col().gap_2()
-                    .child(small_label("TEMAS DISPONÍVEIS", colors))
+                    .child(small_label("PREFERÊNCIAS VISUAIS", colors))
                     .child(small_label("MODO DE APARÊNCIA", colors))
                     .child(div().flex().gap_2()
                         .child(appearance_mode_button("Escuro", AppearanceMode::Dark, self.appearance.mode, colors, cx))
@@ -841,8 +843,9 @@ impl Render for PlaynoryDesktop {
                             let value = this.custom_accent_input.read(cx).value().to_string();
                             if this.appearance.set_custom_accent(&value) {
                                 this.appearance.save();
+                                this.appearance_feedback = Some("Cor personalizada aplicada e salva.".to_string());
                             } else {
-                                this.social_feedback = Some("Use uma cor hexadecimal válida, como #7C5CFF.".to_string());
+                                this.appearance_feedback = Some("Use uma cor hexadecimal válida, como #7C5CFF.".to_string());
                             }
                             cx.notify();
                         })))
@@ -850,9 +853,12 @@ impl Render for PlaynoryDesktop {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.appearance.reset();
                             this.appearance.save();
-                            this.social_feedback = None;
+                            this.appearance_feedback = Some("Aparência original restaurada.".to_string());
                             cx.notify();
                         })));
+            }
+            if let Some(message) = self.appearance_feedback.as_ref() {
+                profile_card = profile_card.child(feedback_text(message.clone(), colors));
             }
             root = root.child(profile_card);
         }
@@ -983,6 +989,7 @@ fn appearance_mode_button(label: &'static str, target: AppearanceMode, active: A
         .on_click(cx.listener(move |this, _, _, cx| {
             this.appearance.mode = target;
             this.appearance.save();
+            this.appearance_feedback = None;
             cx.notify();
         }))
 }
@@ -1007,6 +1014,7 @@ fn theme_button(label: &'static str, target: ThemePreset, active: ThemePreset, c
             this.appearance.preset = target;
             this.appearance.clear_custom_accent();
             this.appearance.save();
+            this.appearance_feedback = None;
             cx.notify();
         }))
 }
