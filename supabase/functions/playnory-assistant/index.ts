@@ -60,6 +60,14 @@ export default {
         );
       }
 
+      const userId = ctx.userClaims?.id;
+      if (!userId) {
+        return Response.json(
+          { error: "Sessão inválida. Entre novamente." },
+          { status: 401 }
+        );
+      }
+
       const apiKey = Deno.env.get("GEMINI_API_KEY");
 
       if (!apiKey) {
@@ -109,7 +117,7 @@ if (memoryCommandMatch) {
   const { error: saveError } = await ctx.supabase
   .from("assistant_memories")
   .insert({
-    user_id: ctx.userClaims.sub,
+    user_id: userId,
     content: memoryContent
   });
 
@@ -154,7 +162,7 @@ const { data: memoryRows, error: memoryError } =
   await ctx.supabase
     .from("assistant_memories")
     .select("content")
-    .eq("user_id", ctx.userClaims.sub)
+    .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(20);
 
