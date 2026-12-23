@@ -416,7 +416,13 @@ async fn request_room_token(
         "{}/functions/v1/livekit-token",
         project_url.trim_end_matches('/')
     );
-    let response = reqwest::Client::new()
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .https_only(true)
+        .build()
+        .map_err(|error| format!("Não foi possível preparar a conexão segura da chamada: {error}"))?;
+
+    let response = http
         .post(endpoint)
         .header("apikey", publishable_key)
         .bearer_auth(access_token)
