@@ -730,13 +730,14 @@ impl PlaynoryDesktop {
             cx.notify();
             return;
         };
+        let _ = dotenvy::dotenv();
         let livekit_url = std::env::var("PLAYNORY_LIVEKIT_URL")
             .or_else(|_| std::env::var("VITE_LIVEKIT_URL"))
             .ok()
             .or_else(|| option_env!("PLAYNORY_LIVEKIT_URL").map(str::to_string))
             .or_else(|| option_env!("VITE_LIVEKIT_URL").map(str::to_string));
         let Some(livekit_url) = livekit_url.filter(|value| !value.trim().is_empty()) else {
-            self.call_notice = Some("Endereço do LiveKit não configurado. Defina PLAYNORY_LIVEKIT_URL no ambiente antes de iniciar o app.".to_string());
+            self.call_notice = Some("Endereço do LiveKit não configurado. Confira VITE_LIVEKIT_URL no .env ou defina PLAYNORY_LIVEKIT_URL no ambiente.".to_string());
             cx.notify();
             return;
         };
