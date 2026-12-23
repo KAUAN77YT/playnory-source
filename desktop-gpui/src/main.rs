@@ -1,5 +1,5 @@
 use gpui::{
-    App, AssetSource, Bounds, Context, Render, SharedString, Window, WindowBounds, WindowOptions,
+    App, AssetSource, Bounds, Context, Render, ScrollHandle, SharedString, Window, WindowBounds, WindowOptions,
     div, img, prelude::*, px, rgb, size, PathPromptOptions,
 };
 use gpui_platform::application;
@@ -213,6 +213,7 @@ struct PlaynoryDesktop {
     _assistant_input_subscription: Option<gpui::Subscription>,
     assistant_messages: Vec<AssistantChatMessage>,
     assistant_loading: bool,
+    assistant_scroll_handle: ScrollHandle,
     appearance_open: bool,
     appearance: AppearanceSettings,
     appearance_feedback: Option<String>,
@@ -299,6 +300,7 @@ impl PlaynoryDesktop {
                 content: "Olá! Eu sou o Assistente Pessoal Gamer. Posso ajudar você a conhecer a Playnory, encontrar amigos, criar comunidades, usar as chamadas e conversar sobre jogos, tecnologia e muito mais. O que você precisa?".to_string(),
             }],
             assistant_loading: false,
+            assistant_scroll_handle: ScrollHandle::new(),
             appearance_open: false,
             appearance,
             appearance_feedback: None,
@@ -668,7 +670,7 @@ impl PlaynoryDesktop {
             return;
         }
 
-        if message.chars().count() > 4000 {
+        if message.chars().count() > 1000 {
             self.assistant_messages.push(AssistantChatMessage {
                 role: AssistantMessageRole::Assistant,
                 content: "Sua mensagem é muito longa. Tente resumir.".to_string(),
@@ -719,6 +721,7 @@ impl PlaynoryDesktop {
             content: message.clone(),
         });
         self.assistant_loading = true;
+        self.assistant_scroll_handle.scroll_to_bottom();
         let input = self.assistant_input.clone();
         input.update(cx, |state, cx| state.set_value("", window, cx));
         cx.notify();
@@ -741,6 +744,7 @@ impl PlaynoryDesktop {
                     role: AssistantMessageRole::Assistant,
                     content,
                 });
+                app.assistant_scroll_handle.scroll_to_bottom();
                 cx.notify();
             });
         }).detach();
@@ -1568,7 +1572,10 @@ impl Render for PlaynoryDesktop {
             .child(dock);
 
         if self.assistant_open {
-            let mut assistant_messages = div().flex_1().flex().flex_col().gap_2().p_2();
+            let mut assistant_messages = div().id("assistant-chat-history")
+                .flex_1().min_h(px(0.0)).overflow_y_scroll()
+                .track_scroll(&self.assistant_scroll_handle)
+                .flex().flex_col().gap_2().p_2();
             for message in &self.assistant_messages {
                 let bubble = div().max_w(px(300.0)).p_3().rounded_lg()
                     .border_1()
