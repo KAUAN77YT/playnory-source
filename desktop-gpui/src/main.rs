@@ -842,6 +842,7 @@ impl PlaynoryDesktop {
                             app.call_controller = None;
                             app.call_microphone_enabled = false;
                             app.call_deafened = false;
+                            app.call_hand_raised = false;
                             app.call_camera_enabled = false;
                             app.call_screen_share_enabled = false;
                             app.call_share_options_open = false;
@@ -850,6 +851,7 @@ impl PlaynoryDesktop {
                             app.call_selected_source_id = None;
                             app.call_participants.clear();
                             app.call_video_frames.clear();
+                            app.call_seconds = 0;
                             app.call_notice = Some(message);
                         }
                         CallEvent::Disconnected => {
@@ -862,6 +864,9 @@ impl PlaynoryDesktop {
                             app.call_camera_enabled = false;
                             app.call_screen_share_enabled = false;
                             app.call_share_options_open = false;
+                            app.call_capture_sources.clear();
+                            app.call_capture_sources_loading = false;
+                            app.call_selected_source_id = None;
                             app.call_participants.clear();
                             app.call_video_frames.clear();
                             app.call_seconds = 0;
