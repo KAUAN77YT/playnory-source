@@ -1,0 +1,26 @@
+name: GPUI Windows Check
+
+on:
+  push:
+    branches:
+      - playnory-2.0-gpui
+    paths:
+      - "desktop-gpui/**"
+      - "native-core/**"
+      - ".github/workflows/check-gpui-windows.yml"
+
+jobs:
+  cargo-check:
+    runs-on: windows-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar Rust estável
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verificar compilação da Playnory GPUI
+        run: cargo check --manifest-path .\desktop-gpui\Cargo.toml
