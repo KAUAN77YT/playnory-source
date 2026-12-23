@@ -9,6 +9,7 @@ fn main() {
         "PLAYNORY_SUPABASE_PUBLISHABLE_KEY",
         "VITE_SUPABASE_URL",
         "VITE_SUPABASE_PUBLISHABLE_KEY",
+        "VITE_SUPABASE_ANON_KEY",
     ] {
         println!("cargo:rerun-if-env-changed={key}");
     }
@@ -22,7 +23,7 @@ fn main() {
     forward("PLAYNORY_SUPABASE_URL", &["VITE_SUPABASE_URL"]);
     forward(
         "PLAYNORY_SUPABASE_PUBLISHABLE_KEY",
-        &["VITE_SUPABASE_PUBLISHABLE_KEY"],
+        &["VITE_SUPABASE_PUBLISHABLE_KEY", "VITE_SUPABASE_ANON_KEY"],
     );
 }
 
