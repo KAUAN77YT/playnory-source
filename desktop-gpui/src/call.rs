@@ -864,7 +864,7 @@ async fn start_screen_capture(
                 } else {
                     buffer
                 };
-                let preview = if last_preview.elapsed() >= Duration::from_millis(180) {
+                let preview = if last_preview.elapsed() >= Duration::from_millis(66) {
                     last_preview = Instant::now();
                     i420_to_jpeg(&output)
                 } else {
@@ -1184,7 +1184,7 @@ fn i420_to_jpeg(buffer: &I420Buffer) -> Option<Vec<u8>> {
     }
 
     let image = image::RgbImage::from_raw(width, height, rgb)?;
-    let image = image::imageops::thumbnail(&image, 640, 360);
+    let image = image::imageops::thumbnail(&image, 960, 540);
     let mut jpeg = Vec::new();
     let mut cursor = std::io::Cursor::new(&mut jpeg);
     image::DynamicImage::ImageRgb8(image)
