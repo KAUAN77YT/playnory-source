@@ -373,7 +373,7 @@ impl PlaynoryDesktop {
             call_capture_sources: Vec::new(),
             call_capture_sources_loading: false,
             call_selected_source_id: None,
-            call_share_audio_enabled: false,
+            call_share_audio_enabled: true,
             call_video_frames: HashMap::new(),
         };
 
