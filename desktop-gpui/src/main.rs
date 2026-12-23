@@ -9,6 +9,7 @@ use futures::{FutureExt as _, TryStreamExt as _, future::BoxFuture};
 use futures_lite::io::AsyncReadExt as _;
 use gpui_kit::http_client::{AsyncBody, HttpClient, RedirectPolicy, Request, Response, Url, http::HeaderValue};
 use gpui_kit::base::input::{Input, InputEditorStyle, InputState};
+use gpui_kit::component::{Icon, IconName};
 use playnory_native_core::{
     auth::SupabaseAuthClient,
     playnory_auth_session::{ActiveSession, AuthSessionManager, SignUpOutcome},
@@ -886,7 +887,9 @@ impl Render for PlaynoryDesktop {
             root = root.child(div().absolute().bottom(px(92.0)).right(px(20.0)).w(px(360.0)).p_4().rounded_lg()
                 .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel)).flex().flex_col().gap_3()
                 .child(div().flex().items_center().gap_3()
-                    .child(community_icon_badge("🤖".to_string(), 40.0, colors))
+                    .child(div().w(px(40.0)).h(px(40.0)).flex().items_center().justify_center()
+                        .rounded(px(12.0)).border_1().border_color(rgb(colors.border)).bg(rgb(colors.card))
+                        .child(bot_icon(21.0, colors.text)))
                     .child(div().flex_1().flex().flex_col().gap_1()
                         .child(div().text_sm().text_color(rgb(colors.text)).child("Assistente Pessoal Gamer"))
                         .child(div().text_xs().text_color(rgb(colors.muted)).child("Guia da Playnory"))))
@@ -899,7 +902,11 @@ impl Render for PlaynoryDesktop {
             .rounded_full().border_1().border_color(rgb(colors.accent))
             .bg(rgb(colors.card)).hover(|style| style.bg(rgb(colors.hover))).cursor_pointer()
             .text_xl().text_color(rgb(colors.text))
-            .child(if self.assistant_open { "×" } else { "🤖" })
+            .child(if self.assistant_open {
+                div().text_lg().text_color(rgb(colors.text)).child("×").into_any_element()
+            } else {
+                bot_icon(25.0, colors.text)
+            })
             .on_click(cx.listener(|this, _, _, cx| { this.assistant_open = !this.assistant_open; cx.notify(); })));
 
         if self.notifications_open {
@@ -1188,6 +1195,13 @@ fn channel_button(label: &'static str, channel: &'static str, selected_channel: 
         .on_click(cx.listener(move |this, _, _, cx| { this.selected_channel = channel; cx.notify(); }))
 }
 
+fn bot_icon(dimension: f32, color: u32) -> gpui::AnyElement {
+    Icon::new(IconName::Bot)
+        .with_size(px(dimension))
+        .text_color(rgb(color))
+        .into_any_element()
+}
+
 fn dock_button(
     label: &'static str,
     glyph: &'static str,
@@ -1201,7 +1215,7 @@ fn dock_button(
     div().id(id).w(px(58.0)).h(px(68.0)).flex().flex_col().items_center().justify_center().gap_1()
         .cursor_pointer()
         .child(div().w(px(47.0)).h(px(47.0)).flex().items_center().justify_center()
-            .rounded_lg().border_1()
+            .rounded(px(15.0)).border_1()
             .border_color(rgb(if selected { colors.accent } else { colors.border }))
             .bg(rgb(if selected { colors.active } else { colors.card }))
             .hover(|style| style.bg(rgb(colors.hover)))
@@ -1237,7 +1251,7 @@ fn community_dock_button(
         .cursor_pointer()
         .child(div().w(px(47.0)).h(px(47.0)).border_1()
             .border_color(rgb(if selected { colors.accent } else { colors.border }))
-            .rounded_lg().bg(rgb(if selected { colors.active } else { colors.card }))
+            .rounded(px(15.0)).bg(rgb(if selected { colors.active } else { colors.card }))
             .child(icon))
         .child(div().w(px(58.0)).text_xs().text_color(rgb(if selected { colors.text } else { colors.muted }))
             .child(name))
@@ -1295,7 +1309,7 @@ fn community_icon_element(
         let fallback = loading_icon.clone();
         img(source.to_string())
             .id(format!("community-icon-{key}"))
-            .w(px(dimension)).h(px(dimension)).rounded_lg()
+            .w(px(dimension)).h(px(dimension)).rounded(px(15.0))
             .with_loading(move || community_icon_badge(loading_icon.clone(), dimension, colors).into_any_element())
             .with_fallback(move || community_icon_badge(fallback.clone(), dimension, colors).into_any_element())
             .into_any_element()
@@ -1308,7 +1322,7 @@ fn community_icon_element(
 
 fn community_icon_badge(glyph: String, dimension: f32, colors: Colors) -> impl IntoElement {
     div().w(px(dimension)).h(px(dimension)).flex().items_center().justify_center()
-        .rounded_lg().border_1().border_color(rgb(colors.border)).bg(rgb(colors.card))
+        .rounded(px(15.0)).border_1().border_color(rgb(colors.border)).bg(rgb(colors.card))
         .text_lg().text_color(rgb(colors.text)).child(glyph)
 }
 
