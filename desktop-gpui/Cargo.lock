@@ -5313,6 +5313,7 @@ dependencies = [
 name = "playnory-native-core"
 version = "0.2.5"
 dependencies = [
+ "dotenvy",
  "keyring",
  "reqwest 0.13.5",
  "rightkit-app-icon",
