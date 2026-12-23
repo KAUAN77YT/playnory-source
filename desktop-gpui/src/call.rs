@@ -15,6 +15,8 @@ use livekit::{
     webrtc::{
         desktop_capturer::{DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions},
         native::yuv_helper,
+        audio_frame::AudioFrame,
+        audio_source::{AudioSourceOptions, RtcAudioSource, native::NativeAudioSource},
         video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation},
         video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
         video_stream::native::NativeVideoStream,
@@ -69,7 +71,7 @@ pub enum CallCommand {
     SetMicrophone(bool),
     SetDeafened(bool),
     SetCamera(bool),
-    SetScreenShare { enabled: bool, quality: String, capture_window: bool },
+    SetScreenShare { enabled: bool, quality: String, capture_window: bool, include_audio: bool },
     Leave,
 }
 
@@ -119,8 +121,8 @@ impl CallController {
         let _ = self.commands.send(CallCommand::SetCamera(enabled));
     }
 
-    pub fn set_screen_share(&self, enabled: bool, quality: String, capture_window: bool) {
-        let _ = self.commands.send(CallCommand::SetScreenShare { enabled, quality, capture_window });
+    pub fn set_screen_share(&self, enabled: bool, quality: String, capture_window: bool, include_audio: bool) {
+        let _ = self.commands.send(CallCommand::SetScreenShare { enabled, quality, capture_window, include_audio });
     }
 
     pub fn leave(&self) {
@@ -259,9 +261,9 @@ async fn run_call(
                             publish_participants(&room, &display_name, microphone_enabled, &events);
                         }
                     }
-                    Some(CallCommand::SetScreenShare { enabled, quality, capture_window }) => {
+                    Some(CallCommand::SetScreenShare { enabled, quality, capture_window, include_audio }) => {
                         if enabled && screen_capture.is_none() {
-                            match start_screen_capture(&room, &quality, capture_window).await {
+                            match start_screen_capture(&room, &quality, capture_window, include_audio, &display_name, events.clone()).await {
                                 Ok(handle) => {
                                     screen_capture = Some(handle);
                                     let _ = events.send(CallEvent::ScreenShareChanged(true));
@@ -276,6 +278,9 @@ async fn run_call(
                             if let Some(handle) = screen_capture.take() {
                                 handle.stop();
                                 let _ = room.local_participant().unpublish_track(&handle.publication.sid()).await;
+                                if let Some(audio_publication) = handle.audio_publication.as_ref() {
+                                    let _ = room.local_participant().unpublish_track(&audio_publication.sid()).await;
+                                }
                             }
                             let _ = events.send(CallEvent::ScreenShareChanged(false));
                             publish_participants(&room, &display_name, microphone_enabled, &events);
@@ -477,12 +482,223 @@ fn publish_participants(
 struct VideoCaptureHandle {
     stop_signal: Arc<AtomicBool>,
     publication: LocalTrackPublication,
+    audio_stop_signal: Option<Arc<AtomicBool>>,
+    audio_publication: Option<LocalTrackPublication>,
 }
 
 impl VideoCaptureHandle {
-    fn stop(self) {
+    fn stop(&self) {
         self.stop_signal.store(true, Ordering::Release);
+        if let Some(stop_signal) = self.audio_stop_signal.as_ref() {
+            stop_signal.store(true, Ordering::Release);
+        }
     }
+}
+
+
+#[cfg(target_os = "windows")]
+struct SystemAudioCaptureHandle {
+    stop_signal: Arc<AtomicBool>,
+    publication: LocalTrackPublication,
+}
+
+#[cfg(target_os = "windows")]
+async fn start_system_audio_capture(room: &Room) -> Result<SystemAudioCaptureHandle, String> {
+    let audio_source = NativeAudioSource::new(
+        AudioSourceOptions {
+            echo_cancellation: false,
+            noise_suppression: false,
+            auto_gain_control: false,
+        },
+        48_000,
+        2,
+        100,
+    );
+    let local_track = LocalAudioTrack::create_audio_track(
+        "playnory-system-audio",
+        RtcAudioSource::Native(audio_source.clone()),
+    );
+    let publication = room.local_participant()
+        .publish_track(
+            LocalTrack::Audio(local_track),
+            TrackPublishOptions {
+                source: TrackSource::ScreenshareAudio,
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|error| format!("Não foi possível publicar o áudio do dispositivo: {error}"))?;
+
+    let stop_signal = Arc::new(AtomicBool::new(false));
+    let stop_thread = stop_signal.clone();
+    let (frames_tx, mut frames_rx) = mpsc::unbounded_channel::<Vec<i16>>();
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+
+    tokio::spawn(async move {
+        while let Some(samples) = frames_rx.recv().await {
+            let frame = AudioFrame {
+                data: samples.into(),
+                sample_rate: 48_000,
+                num_channels: 2,
+                samples_per_channel: 480,
+            };
+            if audio_source.capture_frame(&frame).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    thread::Builder::new()
+        .name("playnory-system-audio".to_string())
+        .spawn(move || {
+            use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, initialize_mta};
+
+            let _ = initialize_mta();
+            let result = (|| -> Result<(), String> {
+                let enumerator = DeviceEnumerator::new().map_err(|error| error.to_string())?;
+                let device = enumerator.get_default_device(Direction::Render).map_err(|error| error.to_string())?;
+                let mut audio_client = device.get_iaudioclient().map_err(|error| error.to_string())?;
+                let format = audio_client.get_mixformat().map_err(|error| error.to_string())?;
+                let sample_rate = format.get_samplespersec();
+                let channels = format.get_nchannels() as usize;
+                let bits = format.get_bitspersample();
+                let block_align = format.get_blockalign() as usize;
+                let sample_type = format.get_subformat().map_err(|error| error.to_string())?;
+                if sample_rate == 0 || channels == 0 || block_align == 0 {
+                    return Err("O formato de áudio do dispositivo não é compatível.".to_string());
+                }
+                if sample_type == SampleType::Float && bits != 32 {
+                    return Err(format!("Formato Float de {bits} bits não suportado."));
+                }
+                if sample_type == SampleType::Int && !matches!(bits, 16 | 24 | 32) {
+                    return Err(format!("Áudio PCM de {bits} bits não suportado."));
+                }
+
+                let (_, minimum_period) = audio_client.get_device_period().map_err(|error| error.to_string())?;
+                let mode = StreamMode::EventsShared {
+                    autoconvert: true,
+                    buffer_duration_hns: minimum_period,
+                };
+                audio_client.initialize_client(&format, Direction::Capture, mode, None)
+                    .map_err(|error| error.to_string())?;
+                let event = audio_client.set_get_eventhandle().map_err(|error| error.to_string())?;
+                let capture = audio_client.get_audiocaptureclient().map_err(|error| error.to_string())?;
+                audio_client.start_stream().map_err(|error| error.to_string())?;
+                let _ = ready_tx.send(Ok(()));
+
+                let input_frames = (sample_rate as usize / 100).max(1);
+                let bytes_per_packet = input_frames * block_align;
+                let mut queued = std::collections::VecDeque::<u8>::new();
+
+                while !stop_thread.load(Ordering::Acquire) {
+                    let _ = event.wait_for_event(50);
+                    if capture.read_from_device_to_deque(&mut queued).is_err() {
+                        continue;
+                    }
+                    while queued.len() >= bytes_per_packet {
+                        let packet: Vec<u8> = queued.drain(..bytes_per_packet).collect();
+                        let Some(samples) = convert_wasapi_packet(
+                            &packet,
+                            input_frames,
+                            channels,
+                            bits,
+                            sample_type,
+                            sample_rate,
+                        ) else { continue; };
+                        if frames_tx.send(samples).is_err() {
+                            break;
+                        }
+                    }
+                }
+                let _ = audio_client.stop_stream();
+                Ok(())
+            })();
+
+            if let Err(error) = result {
+                let _ = ready_tx.send(Err(error));
+            }
+        })
+        .map_err(|error| format!("Não foi possível iniciar a captura de áudio do dispositivo: {error}"))?;
+
+    match ready_rx.await {
+        Ok(Ok(())) => Ok(SystemAudioCaptureHandle { stop_signal, publication }),
+        Ok(Err(error)) => {
+            stop_signal.store(true, Ordering::Release);
+            let _ = room.local_participant().unpublish_track(&publication.sid()).await;
+            Err(error)
+        }
+        Err(_) => {
+            stop_signal.store(true, Ordering::Release);
+            let _ = room.local_participant().unpublish_track(&publication.sid()).await;
+            Err("A captura de áudio do dispositivo foi interrompida.".to_string())
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn convert_wasapi_packet(
+    bytes: &[u8],
+    input_frames: usize,
+    channels: usize,
+    bits: u16,
+    sample_type: wasapi::SampleType,
+    sample_rate: u32,
+) -> Option<Vec<i16>> {
+    let bytes_per_sample = (bits / 8) as usize;
+    if channels == 0 || bytes_per_sample == 0 {
+        return None;
+    }
+
+    let mut source = Vec::<[f32; 2]>::with_capacity(input_frames);
+    for frame in 0..input_frames {
+        let read_channel = |channel: usize| -> Option<f32> {
+            let offset = (frame * channels + channel.min(channels - 1)) * bytes_per_sample;
+            let slice = bytes.get(offset..offset + bytes_per_sample)?;
+            let value = match (sample_type, bits) {
+                (wasapi::SampleType::Float, 32) => f32::from_le_bytes(slice.try_into().ok()?),
+                (wasapi::SampleType::Int, 16) => {
+                    i16::from_le_bytes(slice.try_into().ok()?) as f32 / 32768.0
+                }
+                (wasapi::SampleType::Int, 24) => {
+                    let raw = (slice[0] as i32) | ((slice[1] as i32) << 8) | ((slice[2] as i32) << 16);
+                    let signed = if raw & 0x800000 != 0 { raw | !0xFFFFFF } else { raw };
+                    signed as f32 / 8_388_608.0
+                }
+                (wasapi::SampleType::Int, 32) => {
+                    i32::from_le_bytes(slice.try_into().ok()?) as f32 / 2_147_483_648.0
+                }
+                _ => return None,
+            };
+            Some(if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 })
+        };
+        source.push([read_channel(0)?, read_channel(if channels > 1 { 1 } else { 0 })?]);
+    }
+
+    let output_frames = 480usize;
+    let mut output = Vec::with_capacity(output_frames * 2);
+    for index in 0..output_frames {
+        let position = index as f64 * sample_rate as f64 / 48_000.0;
+        let first = (position.floor() as usize).min(source.len().saturating_sub(1));
+        let second = (first + 1).min(source.len().saturating_sub(1));
+        let fraction = (position - first as f64) as f32;
+        for channel in 0..2 {
+            let sample = source[first][channel] * (1.0 - fraction)
+                + source[second][channel] * fraction;
+            output.push((sample * 32767.0).round().clamp(-32768.0, 32767.0) as i16);
+        }
+    }
+    Some(output)
+}
+
+#[cfg(not(target_os = "windows"))]
+struct SystemAudioCaptureHandle {
+    stop_signal: Arc<AtomicBool>,
+    publication: LocalTrackPublication,
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn start_system_audio_capture(_room: &Room) -> Result<SystemAudioCaptureHandle, String> {
+    Err("O áudio do dispositivo está disponível nesta versão para Windows.".to_string())
 }
 
 fn quality_resolution(quality: &str) -> (u32, u32, u64) {
@@ -500,6 +716,9 @@ async fn start_screen_capture(
     room: &Room,
     quality: &str,
     capture_window: bool,
+    include_audio: bool,
+    display_name: &str,
+    events: mpsc::UnboundedSender<CallEvent>,
 ) -> Result<VideoCaptureHandle, String> {
     let (width, height, fps) = quality_resolution(quality);
     let source = NativeVideoSource::new(VideoResolution { width, height }, true);
@@ -522,6 +741,8 @@ async fn start_screen_capture(
 
     let stop_signal = Arc::new(AtomicBool::new(false));
     let stop_thread = stop_signal.clone();
+    let preview_events = events.clone();
+    let local_identity = room.local_participant().identity().to_string();
     let source_type = if capture_window {
         DesktopCaptureSourceType::Window
     } else {
@@ -550,6 +771,7 @@ async fn start_screen_capture(
             };
 
             let frame_source = source.clone();
+            let mut last_preview = Instant::now() - Duration::from_secs(1);
             capturer.start_capture(Some(selected_source), move |result| {
                 let Ok(frame) = result else { return; };
                 let width = frame.width().max(1) as u32;
@@ -582,9 +804,19 @@ async fn start_screen_capture(
                     rotation: VideoRotation::VideoRotation0,
                     timestamp_us: 0,
                     frame_metadata: None,
-                    buffer: output,
+                    buffer: output.clone(),
                 };
                 frame_source.capture_frame(&video_frame);
+                if last_preview.elapsed() >= Duration::from_millis(180) {
+                    last_preview = Instant::now();
+                    if let Some(jpeg) = i420_to_jpeg(&output) {
+                        let _ = preview_events.send(CallEvent::VideoFrame {
+                            identity: local_identity.clone(),
+                            source: CallVideoSource::Screen,
+                            jpeg,
+                        });
+                    }
+                }
             });
 
             let _ = ready_tx.send(Ok(()));
@@ -597,7 +829,7 @@ async fn start_screen_capture(
         .map_err(|error| format!("Não foi possível iniciar a captura: {error}"))?;
 
     match ready_rx.await {
-        Ok(Ok(())) => Ok(VideoCaptureHandle { stop_signal, publication }),
+        Ok(Ok(())) => Ok(VideoCaptureHandle { stop_signal, publication, audio_stop_signal: None, audio_publication: None }),
         Ok(Err(error)) => {
             stop_signal.store(true, Ordering::Release);
             let _ = room.local_participant().unpublish_track(&publication.sid()).await;
@@ -612,7 +844,11 @@ async fn start_screen_capture(
 }
 
 #[cfg(target_os = "windows")]
-async fn start_camera_capture(room: &Room) -> Result<VideoCaptureHandle, String> {
+async fn start_camera_capture(
+    room: &Room,
+    display_name: &str,
+    events: mpsc::UnboundedSender<CallEvent>,
+) -> Result<VideoCaptureHandle, String> {
     use nokhwa::{
         pixel_format::RgbFormat,
         utils::{CameraIndex, RequestedFormat, RequestedFormatType},
@@ -642,6 +878,9 @@ async fn start_camera_capture(room: &Room) -> Result<VideoCaptureHandle, String>
     let stop_thread = stop_signal.clone();
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
     let source_thread = source.clone();
+    let preview_events = events.clone();
+    let local_identity = room.local_participant().identity().to_string();
+    let _local_name = display_name.to_string();
 
     thread::Builder::new()
         .name("playnory-camera-capture".to_string())
@@ -662,6 +901,7 @@ async fn start_camera_capture(room: &Room) -> Result<VideoCaptureHandle, String>
             }
             let _ = ready_tx.send(Ok(()));
 
+            let mut last_preview = Instant::now() - Duration::from_secs(1);
             while !stop_thread.load(Ordering::Acquire) {
                 match camera.frame() {
                     Ok(frame) => {
@@ -677,9 +917,19 @@ async fn start_camera_capture(room: &Room) -> Result<VideoCaptureHandle, String>
                                 rotation: VideoRotation::VideoRotation0,
                                 timestamp_us: 0,
                                 frame_metadata: None,
-                                buffer,
+                                buffer: buffer.clone(),
                             };
                             source_thread.capture_frame(&video_frame);
+                            if last_preview.elapsed() >= Duration::from_millis(180) {
+                                last_preview = Instant::now();
+                                if let Some(jpeg) = i420_to_jpeg(&buffer) {
+                                    let _ = preview_events.send(CallEvent::VideoFrame {
+                                        identity: local_identity.clone(),
+                                        source: CallVideoSource::Camera,
+                                        jpeg,
+                                    });
+                                }
+                            }
                         }
                     }
                     Err(_) => thread::sleep(Duration::from_millis(30)),
@@ -690,7 +940,22 @@ async fn start_camera_capture(room: &Room) -> Result<VideoCaptureHandle, String>
         .map_err(|error| format!("Não foi possível iniciar a câmera: {error}"))?;
 
     match ready_rx.await {
-        Ok(Ok(())) => Ok(VideoCaptureHandle { stop_signal, publication }),
+        Ok(Ok(())) => {
+            let audio = if include_audio {
+                match start_system_audio_capture(room).await {
+                    Ok(handle) => Some(handle),
+                    Err(error) => {
+                        let _ = events.send(CallEvent::Notice(format!("Tela compartilhada sem áudio do dispositivo: {error}")));
+                        None
+                    }
+                }
+            } else { None };
+            let (audio_stop_signal, audio_publication) = audio
+                .map(|handle| (Some(handle.stop_signal), Some(handle.publication)))
+                .unwrap_or((None, None));
+            let _ = display_name;
+            Ok(VideoCaptureHandle { stop_signal, publication, audio_stop_signal, audio_publication })
+        },
         Ok(Err(error)) => {
             stop_signal.store(true, Ordering::Release);
             let _ = room.local_participant().unpublish_track(&publication.sid()).await;
@@ -705,7 +970,11 @@ async fn start_camera_capture(room: &Room) -> Result<VideoCaptureHandle, String>
 }
 
 #[cfg(not(target_os = "windows"))]
-async fn start_camera_capture(_room: &Room) -> Result<VideoCaptureHandle, String> {
+async fn start_camera_capture(
+    _room: &Room,
+    _display_name: &str,
+    _events: mpsc::UnboundedSender<CallEvent>,
+) -> Result<VideoCaptureHandle, String> {
     Err("A captura de câmera está disponível nesta versão para Windows.".to_string())
 }
 
