@@ -6,6 +6,8 @@ pub mod supabase_config;
 
 pub mod auth;
 
+pub mod assistant;
+
 
 pub mod playnory_session_store;
 
