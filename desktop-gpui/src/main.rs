@@ -254,6 +254,7 @@ struct PlaynoryDesktop {
     call_notice: Option<String>,
     call_participants_open: bool,
     call_hand_raised: bool,
+    call_grid_mode: bool,
     call_camera_enabled: bool,
     call_screen_share_enabled: bool,
     call_share_options_open: bool,
@@ -361,6 +362,7 @@ impl PlaynoryDesktop {
             call_notice: None,
             call_participants_open: true,
             call_hand_raised: false,
+            call_grid_mode: false,
             call_camera_enabled: false,
             call_screen_share_enabled: false,
             call_share_options_open: false,
@@ -1640,9 +1642,32 @@ impl PlaynoryDesktop {
             .bg(rgb(0x0C0E12));
 
         if self.call_connected {
-            let mut participant_tiles = div().flex_1().min_h(px(0.0)).overflow_y_scrollbar()
-                .flex().flex_wrap().items_center().justify_center().gap_3().p_3();
+            let screen_share_feature = self.call_participants.iter().find_map(|participant| {
+                self.call_video_frames
+                    .get(&format!("{}:screen", participant.identity))
+                    .cloned()
+                    .map(|frame| (participant.identity.clone(), participant.name.clone(), frame))
+            });
+            let featured_identity = screen_share_feature.as_ref().map(|(identity, _, _)| identity.as_str());
+            let featured_screen = screen_share_feature.is_some();
+
+            let mut participant_tiles = if featured_screen {
+                div().w_full().h(px(156.0)).flex_none().overflow_x_scrollbar()
+                    .flex().items_center().gap_2().p_2()
+            } else {
+                div().flex_1().min_h(px(0.0)).overflow_y_scrollbar()
+                    .flex().flex_wrap().items_center().justify_center().gap_3().p_3()
+            };
             for (index, participant) in self.call_participants.iter().enumerate() {
+                if featured_identity == Some(participant.identity.as_str()) {
+                    continue;
+                }
+                let tile_width = if featured_screen {
+                    if self.call_grid_mode { 164.0 } else { 190.0 }
+                } else if self.call_grid_mode { 188.0 } else { 226.0 };
+                let tile_height = if featured_screen {
+                    if self.call_grid_mode { 132.0 } else { 144.0 }
+                } else if self.call_grid_mode { 188.0 } else { 226.0 };
                 let initial = participant.name.chars().next().unwrap_or('J').to_uppercase().to_string();
                 let speaking = participant.is_speaking;
                 let state_text = if participant.sharing_screen {
@@ -1662,9 +1687,9 @@ impl PlaynoryDesktop {
                 let camera_frame = self.call_video_frames
                     .get(&format!("{}:camera", participant.identity)).cloned();
                 let video_preview = if let Some(frame) = screen_frame.or(camera_frame) {
-                    img(frame).w(px(188.0)).h(px(118.0)).rounded_md().into_any_element()
+                    img(frame).w(px(if featured_screen { 144.0 } else { 188.0 })).h(px(if featured_screen { 76.0 } else { 118.0 })).rounded_md().into_any_element()
                 } else {
-                    div().w(px(76.0)).h(px(76.0)).rounded_full()
+                    div().w(px(if featured_screen { 52.0 } else { 76.0 })).h(px(if featured_screen { 52.0 } else { 76.0 })).rounded_full()
                         .border_2().border_color(rgb(if speaking { colors.accent } else { colors.border }))
                         .bg(rgb(if speaking { colors.active } else { 0x222630 }))
                         .flex().items_center().justify_center()
@@ -1672,8 +1697,8 @@ impl PlaynoryDesktop {
                 };
                 participant_tiles = participant_tiles.child(
                     div().id(format!("call-tile-{}-{index}", participant.identity))
-                        .w(px(226.0)).h(px(226.0)).flex_none()
-                        .flex().flex_col().items_center().justify_center().gap_2().p_3()
+                        .w(px(tile_width)).h(px(tile_height)).flex_none()
+                        .flex().flex_col().items_center().justify_center().gap_2().p_2()
                         .rounded_lg().border_1()
                         .border_color(rgb(if speaking { colors.accent } else { colors.border }))
                         .bg(rgb(if speaking { 0x191D24 } else { 0x14171D }))
@@ -1720,6 +1745,27 @@ impl PlaynoryDesktop {
                 );
             }
 
+            let media_stage = if let Some((_identity, presenter_name, frame)) = screen_share_feature {
+                div().flex_1().min_h(px(0.0)).flex().flex_col().gap_2()
+                    .child(div().flex_none().flex().items_center().justify_between().px_2()
+                        .child(div().flex().items_center().gap_2()
+                            .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(0x78C69A)))
+                            .child(div().text_sm().text_color(rgb(colors.text))
+                                .child(format!("Tela compartilhada por {presenter_name}"))))
+                        .child(div().px_2().py_1().rounded_md().bg(rgb(0x1D2824))
+                            .text_xs().text_color(rgb(0x9DD5B6)).child("AO VIVO")))
+                    .child(div().flex_1().min_h(px(0.0)).overflow_hidden()
+                        .rounded_lg().border_1().border_color(rgb(colors.border))
+                        .bg(rgb(0x070809)).flex().items_center().justify_center()
+                        .child(img(frame).w_full().h_full().rounded_md()))
+                    .child(participant_tiles)
+            } else {
+                div().flex_1().min_h(px(0.0)).overflow_y_scrollbar()
+                    .rounded_lg().border_1().border_color(rgb(colors.border))
+                    .bg(rgb(0x0A0B0E)).flex().items_center().justify_center()
+                    .child(participant_tiles)
+            };
+
             stage = stage
                 .child(div().flex_none().flex().items_center().justify_between()
                     .child(div().flex().items_center().gap_3()
@@ -1734,10 +1780,7 @@ impl PlaynoryDesktop {
                             .text_xs().text_color(rgb(0x9DD5B6)).child("CONECTADO"))))
                 .child(div().flex_1().min_h(px(0.0)).flex().gap_3()
                     .child(div().flex_1().min_w(px(0.0)).min_h(px(0.0))
-                        .rounded_lg().border_1().border_color(rgb(colors.border))
-                        .bg(rgb(0x0A0B0E))
-                        .flex().items_center().justify_center()
-                        .child(participant_tiles))
+                        .child(media_stage))
                     .when(self.call_participants_open, |this| this.child(participants_panel)))
                 .child(div().flex_none().w_full().flex().items_center().justify_center()
                     .child(div().flex().items_center().gap_2().p_2()
@@ -1798,6 +1841,18 @@ impl PlaynoryDesktop {
                         ).on_click(cx.listener(|this, _, _, cx| {
                             let deafened = !this.call_deafened;
                             this.set_call_deafened(deafened, cx);
+                        })))
+                        .child(call_control(
+                            if self.call_grid_mode { "Grade padrão" } else { "Grade compacta" },
+                            if self.call_grid_mode { "GRADE +" } else { "GRADE" },
+                            "call-grid-mode",
+                            self.call_grid_mode,
+                            false,
+                            colors,
+                            cx,
+                        ).on_click(cx.listener(|this, _, _, cx| {
+                            this.call_grid_mode = !this.call_grid_mode;
+                            cx.notify();
                         })))
                         .child(call_control(
                             "Participantes",
