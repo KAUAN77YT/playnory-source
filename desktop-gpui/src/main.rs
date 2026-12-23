@@ -12,6 +12,7 @@ use gpui_kit::base::input::{Input, InputEditorStyle, InputEvent, InputState};
 use gpui_kit::assets::{Assets as ComponentAssets, IconName as AssetIconName, icon_assets};
 use gpui_kit::component::{Icon, IconName as ComponentIconName, Sizable as _};
 use playnory_native_core::{
+    assistant::{AssistantHistoryItem, SupabaseAssistantClient},
     auth::SupabaseAuthClient,
     playnory_auth_session::{ActiveSession, AuthSessionManager, SignUpOutcome},
     social::{ChannelMessage, Community, CommunityChannel, Friendship, SocialProfile, SupabaseSocialClient},
@@ -129,6 +130,19 @@ enum AuthCompletion {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum AssistantMessageRole {
+    User,
+    Assistant,
+}
+
+#[derive(Clone)]
+struct AssistantChatMessage {
+    role: AssistantMessageRole,
+    content: String,
+}
+
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     Friends,
     SquadIq,
@@ -194,6 +208,11 @@ struct PlaynoryDesktop {
     notifications_open: bool,
     profile_open: bool,
     assistant_open: bool,
+    assistant_client: Option<Arc<SupabaseAssistantClient>>,
+    assistant_input: gpui::Entity<InputState>,
+    _assistant_input_subscription: Option<gpui::Subscription>,
+    assistant_messages: Vec<AssistantChatMessage>,
+    assistant_loading: bool,
     appearance_open: bool,
     appearance: AppearanceSettings,
     appearance_feedback: Option<String>,
@@ -230,6 +249,7 @@ impl PlaynoryDesktop {
         let username_input = make_auth_input(window, cx, "Nome de jogador", false);
         let custom_accent_input = make_auth_input(window, cx, "Ex.: #E6E8EC", false);
         let message_input = make_auth_input(window, cx, "Escreva uma mensagem...", false);
+        let assistant_input = make_auth_input(window, cx, "Escreva sua dúvida...", false);
         let appearance = AppearanceSettings::load();
 
         let (auth_manager, auth_config_error) =
@@ -246,6 +266,10 @@ impl PlaynoryDesktop {
 
         let social_client = SupabaseConfig::from_build_environment()
             .and_then(|config| SupabaseSocialClient::new(config).ok())
+            .map(Arc::new);
+
+        let assistant_client = SupabaseConfig::from_build_environment()
+            .and_then(|config| SupabaseAssistantClient::new(config).ok())
             .map(Arc::new);
 
         let mut app = Self {
@@ -267,6 +291,14 @@ impl PlaynoryDesktop {
             notifications_open: false,
             profile_open: false,
             assistant_open: false,
+            assistant_client,
+            assistant_input,
+            _assistant_input_subscription: None,
+            assistant_messages: vec![AssistantChatMessage {
+                role: AssistantMessageRole::Assistant,
+                content: "Olá! Eu sou o Assistente Pessoal Gamer. Posso ajudar você a conhecer a Playnory, encontrar amigos, criar comunidades, usar as chamadas e conversar sobre jogos, tecnologia e muito mais. O que você precisa?".to_string(),
+            }],
+            assistant_loading: false,
             appearance_open: false,
             appearance,
             appearance_feedback: None,
@@ -303,6 +335,17 @@ impl PlaynoryDesktop {
             |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
                     this.send_channel_message(window, cx);
+                }
+            },
+        ));
+
+        let assistant_input_for_events = app.assistant_input.clone();
+        app._assistant_input_subscription = Some(cx.subscribe_in(
+            &assistant_input_for_events,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
+                    this.send_assistant_message(window, cx);
                 }
             },
         ));
@@ -603,6 +646,101 @@ impl PlaynoryDesktop {
                         app.channel_messages_feedback = Some(error.to_string());
                     }
                 }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+
+    fn send_assistant_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw_message = self.assistant_input.read(cx).value().to_string();
+        self.submit_assistant_text(raw_message, window, cx);
+    }
+
+    fn submit_assistant_text(
+        &mut self,
+        raw_message: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let message = raw_message.trim().to_string();
+        if message.is_empty() || self.assistant_loading {
+            return;
+        }
+
+        if message.chars().count() > 4000 {
+            self.assistant_messages.push(AssistantChatMessage {
+                role: AssistantMessageRole::Assistant,
+                content: "Sua mensagem é muito longa. Tente resumir.".to_string(),
+            });
+            cx.notify();
+            return;
+        }
+
+        let Some(session) = self.auth_session.as_ref() else {
+            self.assistant_messages.push(AssistantChatMessage {
+                role: AssistantMessageRole::Assistant,
+                content: "Sua sessão expirou. Entre novamente na Playnory para conversar com o assistente.".to_string(),
+            });
+            cx.notify();
+            return;
+        };
+        let token = session.access_token().to_string();
+
+        let Some(client) = self.assistant_client.clone() else {
+            self.assistant_messages.push(AssistantChatMessage {
+                role: AssistantMessageRole::Assistant,
+                content: "A integração com o Supabase não está configurada. Confira as variáveis de ambiente e compile novamente.".to_string(),
+            });
+            cx.notify();
+            return;
+        };
+
+        // O App.jsx envia as últimas 10 mensagens; a Edge Function limita
+        // o contexto final às últimas 8, mantendo o mesmo contrato.
+        let history = self.assistant_messages
+            .iter()
+            .rev()
+            .take(10)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|item| AssistantHistoryItem {
+                role: match item.role {
+                    AssistantMessageRole::User => "user".to_string(),
+                    AssistantMessageRole::Assistant => "assistant".to_string(),
+                },
+                content: item.content.clone(),
+            })
+            .collect::<Vec<_>>();
+
+        self.assistant_messages.push(AssistantChatMessage {
+            role: AssistantMessageRole::User,
+            content: message.clone(),
+        });
+        self.assistant_loading = true;
+        let input = self.assistant_input.clone();
+        input.update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+
+        cx.spawn(async move |view, cx| {
+            let result = cx.background_spawn(async move {
+                client.send_message(&token, &message, &history)
+            }).await;
+
+            let _ = view.update(cx, |app, cx| {
+                app.assistant_loading = false;
+                let content = match result {
+                    Ok(reply) => reply,
+                    Err(error) => format!(
+                        "Não consegui responder agora. {}",
+                        error
+                    ),
+                };
+                app.assistant_messages.push(AssistantChatMessage {
+                    role: AssistantMessageRole::Assistant,
+                    content,
+                });
                 cx.notify();
             });
         }).detach();
@@ -1430,17 +1568,95 @@ impl Render for PlaynoryDesktop {
             .child(dock);
 
         if self.assistant_open {
-            root = root.child(div().absolute().bottom(px(92.0)).right(px(20.0)).w(px(360.0)).p_4().rounded_lg()
-                .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel)).flex().flex_col().gap_3()
-                .child(div().flex().items_center().gap_3()
+            let mut assistant_messages = div().flex_1().flex().flex_col().gap_2().p_2();
+            for message in &self.assistant_messages {
+                let bubble = div().max_w(px(300.0)).p_3().rounded_lg()
+                    .border_1()
+                    .border_color(rgb(if message.role == AssistantMessageRole::User { colors.accent } else { colors.border }))
+                    .bg(rgb(if message.role == AssistantMessageRole::User { colors.active } else { colors.card }))
+                    .text_sm().text_color(rgb(colors.text))
+                    .child(message.content.clone());
+
+                let row = match message.role {
+                    AssistantMessageRole::User => {
+                        div().w_full().flex().justify_end().child(bubble)
+                    }
+                    AssistantMessageRole::Assistant => {
+                        div().w_full().flex().items_start().gap_2()
+                            .child(div().w(px(26.0)).h(px(26.0)).flex_none().flex().items_center().justify_center()
+                                .rounded(px(8.0)).bg(rgb(colors.card)).border_1().border_color(rgb(colors.border))
+                                .child(bot_icon(15.0, colors.text)))
+                            .child(bubble)
+                    }
+                };
+                assistant_messages = assistant_messages.child(row);
+            }
+
+            if self.assistant_loading {
+                assistant_messages = assistant_messages.child(div().w_full().flex().items_center().gap_2().px_2().py_1()
+                    .child(div().w(px(26.0)).h(px(26.0)).flex().items_center().justify_center()
+                        .rounded(px(8.0)).bg(rgb(colors.card)).border_1().border_color(rgb(colors.border))
+                        .child(bot_icon(15.0, colors.text)))
+                    .child(div().text_xs().text_color(rgb(colors.muted)).child("Pensando...")));
+            }
+
+            let mut panel = div().absolute().bottom(px(92.0)).right(px(20.0))
+                .w(px(390.0)).h(px(560.0)).p_3().rounded_lg()
+                .border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel))
+                .flex().flex_col().gap_3()
+                .child(div().flex_none().flex().items_center().gap_3()
                     .child(div().w(px(40.0)).h(px(40.0)).flex().items_center().justify_center()
                         .rounded(px(12.0)).border_1().border_color(rgb(colors.border)).bg(rgb(colors.card))
                         .child(bot_icon(21.0, colors.text)))
                     .child(div().flex_1().flex().flex_col().gap_1()
                         .child(div().text_sm().text_color(rgb(colors.text)).child("Assistente Pessoal Gamer"))
-                        .child(div().text_xs().text_color(rgb(colors.muted)).child("Guia da Playnory")))
+                        .child(div().text_xs().text_color(rgb(colors.muted)).child("Gemini · Guia da Playnory")))
                     .child(header_action_button("×", "assistant-close", HeaderAction::CloseAssistant, colors, cx)))
-                .child(info_card("Assistente da Playnory", "A interface original mantém conversas, sugestões rápidas e histórico usando a função playnory-assistant. Essa integração completa ainda será portada; não vou simular respostas.", colors)));
+                .child(div().flex_none().flex().items_center().gap_2().px_2().py_2().rounded_md().bg(rgb(colors.card))
+                    .child(div().text_sm().text_color(rgb(colors.muted)).child("Personalidade equilibrada · Ajuda para jogadores")))
+                .child(assistant_messages);
+
+            if self.assistant_messages.len() == 1 && !self.assistant_loading {
+                let mut quick_prompts = div().flex_none().flex().flex_col().gap_1()
+                    .child(div().text_xs().text_color(rgb(colors.muted)).child("PERGUNTAS FREQUENTES"));
+                for (index, prompt) in [
+                    "Como adiciono um amigo?",
+                    "Como crio uma comunidade?",
+                    "Como entro em uma call?",
+                    "Como compartilho minha tela?",
+                ].iter().enumerate() {
+                    let prompt_text = (*prompt).to_string();
+                    quick_prompts = quick_prompts.child(
+                        div().id(format!("assistant-quick-prompt-{index}")).w_full().px_3().py_2()
+                            .rounded_md().bg(rgb(colors.card)).hover(|style| style.bg(rgb(colors.hover)))
+                            .cursor_pointer().text_sm().text_color(rgb(colors.text))
+                            .child(prompt_text.clone())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.submit_assistant_text(prompt_text.clone(), window, cx);
+                            }))
+                    );
+                }
+                panel = panel.child(quick_prompts);
+            }
+
+            panel = panel.child(div().flex_none().flex().items_center().gap_2()
+                .child(div().flex_1().h(px(44.0)).px_3().flex().items_center()
+                    .border_1().border_color(rgb(colors.border)).rounded_md().bg(rgb(colors.card))
+                    .child(Input::new(&self.assistant_input)))
+                .child(div().id("assistant-send").px_3().h(px(44.0)).flex().items_center().justify_center()
+                    .rounded_md().bg(rgb(if self.assistant_loading { colors.card } else { colors.accent }))
+                    .hover(|style| style.bg(rgb(colors.hover)))
+                    .text_sm().text_color(rgb(if self.assistant_loading { colors.muted } else { colors.accent_text }))
+                    .cursor_pointer()
+                    .child(if self.assistant_loading { "..." } else { "Enviar" })
+                    .on_click(cx.listener(|this, _, window, cx| this.send_assistant_message(window, cx)))));
+
+            if self.assistant_client.is_none() {
+                panel = panel.child(div().text_xs().text_color(rgb(colors.danger))
+                    .child("Integração do Supabase não configurada."));
+            }
+
+            root = root.child(panel);
         }
 
         root = root.child(div().id("playnory-assistant-toggle").absolute().bottom(px(92.0)).right(px(20.0))
