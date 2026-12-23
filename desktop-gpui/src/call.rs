@@ -1006,7 +1006,7 @@ async fn start_camera_capture(
                             1280,
                             720,
                         ) {
-                            let preview = if last_preview.elapsed() >= Duration::from_millis(180) {
+                            let preview = if last_preview.elapsed() >= Duration::from_millis(66) {
                                 last_preview = Instant::now();
                                 i420_to_jpeg(&buffer)
                             } else {
@@ -1145,7 +1145,7 @@ fn spawn_remote_video(
         let mut stream = NativeVideoStream::new(rtc_track);
         let mut last_frame = Instant::now() - Duration::from_secs(1);
         while let Some(frame) = stream.next().await {
-            if last_frame.elapsed() < Duration::from_millis(180) {
+            if last_frame.elapsed() < Duration::from_millis(66) {
                 continue;
             }
             last_frame = Instant::now();
