@@ -11,6 +11,7 @@ use gpui_kit::http_client::{AsyncBody, HttpClient, RedirectPolicy, Request, Resp
 use gpui_kit::base::input::{Input, InputEditorStyle, InputState};
 use gpui_kit::assets::{Assets as ComponentAssets, IconName as AssetIconName, icon_assets};
 use gpui_kit::component::{Icon, IconName as ComponentIconName};
+use gpui_kit::gpui_component::Sizable;
 use playnory_native_core::{
     auth::SupabaseAuthClient,
     playnory_auth_session::{ActiveSession, AuthSessionManager, SignUpOutcome},
